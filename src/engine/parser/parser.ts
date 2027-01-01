@@ -713,6 +713,27 @@ class BaseParser {
       },
       needsSourcefile: true,
     })
+
+    // 注册 Rust 解析器（外部二进制 uast4rs，输出 package 结构，自带 loc.sourcefile）
+    this.registry.register({
+      language: 'rust',
+      unit: 'package',
+      supportsIncremental: false,
+      filePatterns: ['**/*.rs', '!**/target/**', '!**/vendor/**'],
+      parseSingleFile: (_code, options) => {
+        const RustParser = require('./rust/rust-ast-builder')
+        const filepath = options.sourcefile
+        if (!filepath) {
+          throw new Error('Rust single file parsing requires sourcefile in options')
+        }
+        return RustParser.parseSingleFile(filepath, options)
+      },
+      parseProject: async (rootDir, options) => {
+        const RustParser = require('./rust/rust-ast-builder')
+        return RustParser.parseProject(rootDir, options)
+      },
+      needsSourcefile: false,
+    })
   }
 
   /**

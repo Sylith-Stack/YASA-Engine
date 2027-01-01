@@ -34,6 +34,7 @@ const parsers: Record<string, ((code: string, options: Record<string, any>) => a
   python: null,
   golang: null,
   php: null,
+  rust: null,
 }
 
 /**
@@ -87,6 +88,17 @@ function getParser(language: string): ((code: string, options: Record<string, an
       const PhpParser = require('./php/php-ast-builder')
       parser = (c: string, opts: Record<string, any>) => PhpParser.parseSingleFile(c, opts)
       parsers.php = parser
+      break
+    }
+    case 'rust': {
+      const RustParser = require('./rust/rust-ast-builder')
+      parser = (_c: string, opts: Record<string, any>) => {
+        if (!opts.sourcefile) {
+          throw new Error('Rust single file parsing requires sourcefile in options')
+        }
+        return RustParser.parseSingleFile(opts.sourcefile, opts)
+      }
+      parsers.rust = parser
       break
     }
     default:

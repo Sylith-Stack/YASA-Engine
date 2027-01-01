@@ -98,6 +98,8 @@ function detectAnalyzer(language: string, dir: string): string {
     analyzer = 'GoAnalyzer'
   } else if (language === 'python') {
     analyzer = 'PythonAnalyzer'
+  } else if (language === 'rust') {
+    analyzer = 'RustAnalyzer'
   }
 
   return analyzer

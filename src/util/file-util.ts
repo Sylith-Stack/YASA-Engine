@@ -599,6 +599,9 @@ function loadSource(absdirs: string[], options: Record<string, any>): any[] {
       srcFilter = ['**/*.go', '!**/vendor']
       // dirFilter.push("vendor");
       break
+    case 'rust':
+      srcFilter = ['**/*.rs', '!**/target/**', '!**/vendor/**']
+      break
     case 'javascript':
     case 'js':
       srcFilter = [
@@ -829,6 +832,9 @@ function resolveProjectRoot(): string {
 function resolveBinaryFromDir(baseDir: string, binaryName: string): string | null {
   const candidate = path.join(baseDir, binaryName, binaryName)
   if (fs.existsSync(candidate)) return candidate
+  // 兼容直接把二进制所在目录作为 uastSDKPath 的场景（如 deps/uast4rs/）
+  const flatCandidate = path.join(baseDir, binaryName)
+  if (fs.existsSync(flatCandidate) && fs.statSync(flatCandidate).isFile()) return flatCandidate
   return null
 }
 
@@ -874,7 +880,7 @@ function extractBinaryFromSnapshot(snapshotBinaryPath: string, binaryName: strin
  */
 function resolveUastBinaryPath(options: {
   uastSDKPath?: string
-  binaryName: 'uast4py' | 'uast4go'
+  binaryName: 'uast4py' | 'uast4go' | 'uast4rs'
   devPath: string
 }): string | null {
   const { uastSDKPath, binaryName, devPath } = options
