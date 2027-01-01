@@ -185,6 +185,12 @@
     "demoRuleConfigPath": "resource/example-rule-config/rule_config_php.json"
   },
   {
+    "checkerId": "taint_flow_rust_input",
+    "checkerPath": "checker/taint/rust/rust-default-taint-checker.ts",
+    "description": "Rust污点分析checker",
+    "demoRuleConfigPath": "resource/example-rule-config/rule_config_rust.json"
+  },
+  {
     "checkerId": "taint_flow_test",
     "checkerPath": "checker/taint/test-taint-checker.ts",
     "description": "taint_flow_test，回归测试使用，不推荐外部使用",

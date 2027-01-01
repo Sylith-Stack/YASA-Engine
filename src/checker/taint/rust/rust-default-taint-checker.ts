@@ -1,0 +1,229 @@
+const BasicRuleHandler = require('../../common/rules-basic-handler')
+const SanitizerChecker = require('../../sanitizer/sanitizer-checker')
+const IntroduceTaint = require('../common-kit/source-util')
+const { addMatchedSinkCount } = require('../common-kit/sink-util')
+const TaintChecker = require('../taint-checker')
+const TaintOutputStrategy = require('../../common/output/taint-output-strategy')
+const { mergeAToB } = require('../../../util/common-util')
+const FileUtil = require('../../../util/file-util')
+const { handleException } = require('../../../engine/analyzer/common/exception-handler')
+const logger = require('../../../util/logger')(__filename)
+
+const TAINT_TAG_NAME = 'RUST_INPUT'
+
+/**
+ * 将 Rust CallExpression 的 _meta 路径归一化为点分形式
+ * @param expression - AST 表达式
+ * @returns {string} 点分路径（无法识别时返回空串）
+ */
+/**
+ * 从路径中移除构造器末段，得到接收者类型路径
+ * @param rustPath - :: 分隔路径
+ * @returns {string} 点分接收者类型路径
+ */
+function trimConstructorSegment(rustPath: string): string {
+  const segments = rustPath.split('::')
+  return segments.length > 1 ? segments.slice(0, -1).join('.') : rustPath
+}
+
+/**
+ * 拼接 MemberAccess 的路径
+ * @param objectPath - 对象路径
+ * @param expression - MemberAccess 节点
+ * @returns {string} 点分路径
+ */
+function joinMemberPath(objectPath: string, expression: any): string {
+  const property = expression.property?.name || expression.property?.value || ''
+  return objectPath && property ? `${objectPath}.${property}` : objectPath || property
+}
+
+/**
+ * 将 Rust CallExpression 的 _meta 路径归一化为点分形式
+ * @param expression - AST 表达式
+ * @returns {string} 点分路径（无法识别时返回空串）
+ */
+function getReceiverTypePath(expression: any): string {
+  if (!expression || typeof expression !== 'object') return ''
+  const meta = expression._meta || {}
+  if (typeof meta.rustPath === 'string' && meta.rustPath) {
+    return expression.type === 'CallExpression'
+      ? trimConstructorSegment(meta.rustPath)
+      : meta.rustPath.replace(/::/g, '.')
+  }
+  if (expression.type === 'Identifier') return expression.name || ''
+  if (expression.type === 'CallExpression') {
+    return getReceiverTypePath(meta.isMethodCall ? expression.callee?.object : expression.callee)
+  }
+  if (expression.type !== 'MemberAccess') return ''
+  return joinMemberPath(getReceiverTypePath(expression.object), expression)
+}
+
+/**
+ * 计算 Rust 调用的点分名，如 std.process.Command.new / std.process.Command.arg
+ * @param node - CallExpression 节点
+ * @returns {string} 点分调用名
+ */
+function getRustCallName(node: any): string {
+  const meta = node?._meta || {}
+  if (typeof meta.rustPath === 'string' && meta.rustPath) return meta.rustPath.replace(/::/g, '.')
+  if (meta.isMethodCall && meta.rustMethod) {
+    const receiver = getReceiverTypePath(node.callee?.object)
+    return receiver ? `${receiver}.${meta.rustMethod}` : meta.rustMethod
+  }
+  if (node?.callee?.type === 'Identifier') return node.callee.name || ''
+  return ''
+}
+
+/**
+ * 判断规则是否匹配 Rust 调用
+ * @param rule - 规则项
+ * @param callName - 点分调用名
+ * @returns {boolean} 是否匹配
+ */
+function matchRustRule(rule: any, callName: string): boolean {
+  if (!rule || !callName) return false
+  if (typeof rule.fsig !== 'string' || !rule.fsig) return false
+  if (rule.fsig === '*' && (!rule.calleeType || rule.calleeType === '*')) return true
+  const expected = rule.fsig.replace(/::/g, '.')
+  const nameMatches = expected === callName || (expected.includes('.') && callName.endsWith(`.${expected}`))
+  if (!nameMatches) return false
+  if (rule.calleeType && rule.calleeType !== '*') {
+    const calleeType = String(rule.calleeType).replace(/::/g, '.')
+    if (!callName.startsWith(`${calleeType}.`) && !callName.endsWith(`.${calleeType}`)) return false
+  }
+  return true
+}
+
+/**
+ * 读取 Rust 默认规则配置
+ * @returns {any[]} 规则配置数组
+ */
+function loadRustDefaultRule(): any[] {
+  try {
+    const rulePath = FileUtil.getAbsolutePath('./resource/example-rule-config/rule_config_rust.json')
+    return FileUtil.loadJSONfile(rulePath) || []
+  } catch (e) {
+    handleException(e, 'Error occurred in loadRustDefaultRule', 'Error occurred in loadRustDefaultRule')
+    return []
+  }
+}
+
+/**
+ * Rust 默认污点分析 checker
+ *
+ * 最小链路：std::env::args/var 等 source → format!/方法链传播 → std::process::Command 构造/arg sink
+ */
+class RustDefaultTaintChecker extends TaintChecker {
+  /**
+   * 构造 Rust 默认污点 checker 并加载默认规则
+   * @param resultManager - 结果管理器
+   */
+  constructor(resultManager: any) {
+    super(resultManager, 'taint_flow_rust_input')
+    this.loadDefaultRuleIfNeeded()
+  }
+
+  /**
+   * 未通过 --ruleConfigFile 提供规则时，自动合并 Rust 默认规则
+   */
+  loadDefaultRuleIfNeeded(): void {
+    if (this.checkerRuleConfigContent?.sources || this.checkerRuleConfigContent?.sinks) return
+    const rules = loadRustDefaultRule()
+    for (const ruleConfig of rules) {
+      const checkerIds = ruleConfig?.checkerIds
+      if (Array.isArray(checkerIds) ? checkerIds.includes(this.getCheckerId()) : checkerIds === this.getCheckerId()) {
+        mergeAToB(ruleConfig, this.checkerRuleConfigContent)
+      }
+    }
+  }
+
+  /**
+   * 分析开始：注册 source tag
+   */
+  triggerAtStartOfAnalyze(): void {
+    this.addSourceTagForSourceScope(TAINT_TAG_NAME, this.sourceScope.value)
+    this.addSourceTagForcheckerRuleConfigContent(TAINT_TAG_NAME, this.checkerRuleConfigContent)
+  }
+
+  /**
+   * 函数调用后：匹配 source 返回值规则
+   * @param analyzer - 分析器
+   * @param scope - 作用域
+   * @param node - CallExpression 节点
+   * @param state - 状态
+   * @param info - 附加信息
+   */
+  triggerAtFunctionCallAfter(analyzer: any, scope: any, node: any, state: any, info: any): void {
+    const ret = info?.ret
+    if (!ret) return
+    const callName = getRustCallName(node)
+    const rules = this.checkerRuleConfigContent?.sources?.FuncCallReturnValueTaintSource
+    if (!Array.isArray(rules)) return
+    for (const rule of rules) {
+      if (matchRustRule(rule, callName)) {
+        IntroduceTaint.markTaintSource(ret, { path: node, kind: TAINT_TAG_NAME, replaceInheritedSource: true })
+        break
+      }
+    }
+  }
+
+  /**
+   * 函数调用前：匹配 sink 规则并生成 finding
+   * @param analyzer - 分析器
+   * @param scope - 作用域
+   * @param node - CallExpression 节点
+   * @param state - 状态
+   * @param info - 附加信息
+   */
+  triggerAtFunctionCallBefore(analyzer: any, scope: any, node: any, state: any, info: any): void {
+    const rules = this.checkerRuleConfigContent?.sinks?.FuncCallTaintSink
+    if (!Array.isArray(rules) || rules.length === 0) return
+    const callName = getRustCallName(node)
+    if (!callName) return
+    const fclos = info?.fclos
+    const callInfo = info?.callInfo
+    const rule = rules.find((item: any) => matchRustRule(item, callName))
+    if (!rule) return
+    addMatchedSinkCount(1)
+
+    const args = BasicRuleHandler.prepareArgs(callInfo, fclos, rule)
+    const sanitizers = SanitizerChecker.findSanitizerByIds(rule.sanitizerIds)
+    const matches = SanitizerChecker.findTagAndMatchedSanitizer(
+      node,
+      fclos,
+      args,
+      scope,
+      TAINT_TAG_NAME,
+      true,
+      sanitizers
+    )
+    if (!matches) return
+    for (const matched of matches) {
+      const { nd, matchedSanitizerTags } = matched
+      let ruleName = rule.fsig
+      if (typeof rule.attribute !== 'undefined') {
+        const attrStr = Array.isArray(rule.attribute) ? rule.attribute.join(',') : rule.attribute
+        ruleName += `\nSINK Attribute: ${attrStr}`
+      }
+      const finding = this.buildTaintFinding(
+        this.getCheckerId(),
+        this.desc,
+        node,
+        nd,
+        fclos,
+        TAINT_TAG_NAME,
+        ruleName,
+        matchedSanitizerTags,
+        state?.callstack,
+        state?.callsites
+      )
+      if (!TaintOutputStrategy.isNewFinding(this.resultManager, finding)) continue
+      this.resultManager.newFinding(finding, TaintOutputStrategy.outputStrategyId)
+    }
+    logger.trace(`[rust-checker] matched sink ${callName} args=${args.length}`)
+  }
+}
+
+module.exports = RustDefaultTaintChecker
+module.exports.TAINT_TAG_NAME = TAINT_TAG_NAME
+module.exports.getRustCallName = getRustCallName

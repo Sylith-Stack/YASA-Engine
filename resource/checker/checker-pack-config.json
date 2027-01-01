@@ -206,5 +206,12 @@
       "callchain_php"
     ],
     "description": "PHP callchain checker - 只检测sink匹配"
+  },
+  {
+    "checkerPackId": "taint-flow-rust-default",
+    "checkerIds": [
+      "taint_flow_rust_input"
+    ],
+    "description": "Rust污点追踪-对外默认使用的规则包"
   }
 ]
