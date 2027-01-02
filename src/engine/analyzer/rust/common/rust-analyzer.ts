@@ -806,6 +806,75 @@ class RustAnalyzer extends Analyzer {
   }
 
   /**
+   * 解析 Rust 路径根标识符（super/crate/self）到模块作用域
+   * @param node - Identifier 节点
+   * @returns {string} 当前节点所属模块路径
+   */
+  private getRustModulePathForNode(node: any): string {
+    const sourcefile = node?.loc?.sourcefile
+    const ast = sourcefile ? this.rustAstParseManager[sourcefile] : undefined
+    return String(ast?._meta?.modulePath || '')
+  }
+
+  /**
+   * 按模块路径查找已建立的作用域
+   * @param modulePath - 规范模块路径
+   * @returns {any} 模块作用域或 undefined
+   */
+  private findRustModuleScope(modulePath: string): any {
+    if (!modulePath) return undefined
+    if (this.inlineModuleScopes.has(modulePath)) return this.inlineModuleScopes.get(modulePath)
+    const file = this.modulePathIndex.get(modulePath)
+    if (file) return this.ensureModuleProcessed(file)
+    for (const candidate of this.moduleScopes.values()) {
+      if (candidate?.rustModulePath === modulePath) return candidate
+    }
+    for (const candidate of this.inlineModuleScopes.values()) {
+      if (candidate?.rustModulePath === modulePath) return candidate
+    }
+    return undefined
+  }
+
+  /**
+   * 计算 super/crate/self 对应的模块作用域
+   * @param scope - 当前作用域
+   * @param node - 路径根 Identifier 节点
+   * @param name - super/crate/self
+   * @returns {any} 目标模块作用域
+   */
+  private resolveRustPathRoot(scope: any, node: any, name: string): any {
+    const modulePath = this.getRustModulePathForNode(node)
+    if (!modulePath) {
+      return name === 'self' ? scope : undefined
+    }
+    if (name === 'self') {
+      return this.findRustModuleScope(modulePath) || this.moduleScopes.get(node?.loc?.sourcefile)
+    }
+    if (name === 'super') {
+      const parts = modulePath.split('::')
+      if (parts.length <= 1) return undefined
+      return this.findRustModuleScope(parts.slice(0, -1).join('::'))
+    }
+    return this.findRustModuleScope(modulePath.split('::')[0])
+  }
+
+  /**
+   * 识别并解析 Rust 路径根标识符，普通标识符走基类实现
+   * @param scope - 当前作用域
+   * @param node - Identifier 节点
+   * @param state - 分析状态
+   * @returns {any} 标识符值
+   */
+  processIdentifier(scope: any, node: any, state: any): any {
+    const name = node?.name
+    if (name === 'super' || name === 'crate' || name === 'self') {
+      const rootScope = this.resolveRustPathRoot(scope, node, name)
+      if (rootScope) return rootScope
+    }
+    return super.processIdentifier(scope, node, state)
+  }
+
+  /**
    * 处理函数调用前规范化导入路径，供 checker 匹配 canonical sink/source 路径
    * @param scope - 当前作用域
    * @param node - CallExpression 节点
@@ -831,6 +900,158 @@ class RustAnalyzer extends Analyzer {
       }
     }
     return super.processCallExpression(scope, node, state)
+  }
+
+  /**
+   * 规范化规则中的文件路径用于后缀匹配
+   * @param filePath - 规则文件路径
+   * @returns {string} 规范化路径
+   */
+  private normalizeRulePath(filePath: string): string {
+    return String(filePath || '')
+      .replace(/\\/g, '/')
+      .replace(/^\/+/, '')
+  }
+
+  /**
+   * 判断源码文件是否匹配规则中的文件路径
+   * @param filename - 源码绝对路径
+   * @param ruleFile - 规则文件路径
+   * @returns {boolean} 是否匹配
+   */
+  private fileMatchesRulePath(filename: string, ruleFile?: string): boolean {
+    if (!ruleFile || ruleFile === 'all') return true
+    const normalizedFile = String(filename || '').replace(/\\/g, '/')
+    const target = this.normalizeRulePath(ruleFile)
+    if (!target) return true
+    const rel =
+      Config.maindirPrefix && normalizedFile.startsWith(Config.maindirPrefix)
+        ? normalizedFile.substring(Config.maindirPrefix.length).replace(/^\/+/, '')
+        : normalizedFile
+    return rel === target || rel.endsWith(`/${target}`) || normalizedFile.endsWith(`/${target}`)
+  }
+
+  /**
+   * 在模块或类型作用域中按 receiver 查找方法闭包
+   * @param modClos - 模块作用域
+   * @param receiverName - receiver 类型名
+   * @param methodName - 方法名
+   * @returns {any} 匹配结果
+   */
+  private findReceiverFclos(modClos: any, receiverName: string, methodName: string): any {
+    if (!receiverName) return undefined
+    const simpleReceiver = receiverName.split('::').pop() || ''
+    const candidateScope =
+      modClos?.value?.[simpleReceiver] || this.typeScopes.get(receiverName) || this.typeScopes.get(simpleReceiver)
+    const fclos = candidateScope?.value?.[methodName]
+    return fclos?.vtype === 'fclos' ? { fclos, receiverType: simpleReceiver } : undefined
+  }
+
+  /**
+   * 在已注册类型作用域中查找匹配文件的方法闭包
+   * @param methodName - 方法名
+   * @param rule - entrypoint 规则
+   * @param filename - 当前文件路径
+   * @returns {any} 匹配结果
+   */
+  private findFclosInTypeScopes(methodName: string, rule: any, filename: string): any {
+    const seen = new Set<any>()
+    for (const candidateScope of this.typeScopes.values()) {
+      if (!candidateScope || seen.has(candidateScope)) continue
+      seen.add(candidateScope)
+      const fclos = candidateScope?.value?.[methodName]
+      if (!fclos || fclos.vtype !== 'fclos') continue
+      const fdef = fclos.ast?.fdef || fclos.ast?.node
+      if (this.fileMatchesRulePath(fdef?.loc?.sourcefile || filename, rule.filePath)) {
+        return { fclos, receiverType: candidateScope.sid }
+      }
+    }
+    return undefined
+  }
+
+  /**
+   * 按规则条目查找对应的 Rust 函数/方法闭包
+   * @param modClos - 模块作用域
+   * @param rule - 规则 entrypoint 配置
+   * @param filename - 当前文件路径
+   * @returns {any} 匹配结果
+   */
+  private findRuleEntryPointFclos(modClos: any, rule: any, filename: string): any {
+    const rawName = String(rule?.functionName || '')
+    if (!rawName) return undefined
+    const parts = rawName.split('::').filter(Boolean)
+    const methodName = parts[parts.length - 1] || ''
+    const receiverName = String(rule?.funcReceiverType || (parts.length > 1 ? parts[0] : ''))
+    if (receiverName) {
+      const byReceiver = this.findReceiverFclos(modClos, receiverName, methodName)
+      if (byReceiver) return byReceiver
+    }
+    const direct = modClos?.value?.[methodName] || modClos?.members?.get?.(methodName)
+    if (direct?.vtype === 'fclos') return { fclos: direct, receiverType: receiverName }
+    return this.findFclosInTypeScopes(methodName, rule, filename)
+  }
+
+  /**
+   * 使用规则 entrypoint 构造 EntryPoint 对象
+   * @param filename - 文件路径
+   * @param modClos - 模块作用域
+   * @param matched - 查找结果
+   * @param rule - entrypoint 规则
+   * @returns {any} EntryPoint 对象
+   */
+  private buildRuleEntryPoint(filename: string, modClos: any, matched: any, rule: any): any {
+    const fclos = matched?.fclos
+    const node = fclos?.ast?.fdef || fclos?.ast?.node || fclos?.ast
+    if (!fclos || !node) return null
+    const ep = new EntryPoint(constValue.ENGIN_START_FUNCALL)
+    ep.scopeVal = fclos._this || modClos
+    ep.entryPointSymVal = fclos
+    ep.filePath =
+      Config.maindirPrefix && filename.startsWith(Config.maindirPrefix)
+        ? filename.substring(Config.maindirPrefix.length)
+        : filename
+    const rawName = String(rule?.functionName || node.id?.name || '')
+    ep.functionName = rawName.split('::').filter(Boolean).pop() || rawName
+    ep.funcReceiverType = rule?.funcReceiverType || matched?.receiverType || ''
+    ep.attribute = rule?.attribute || 'HTTP'
+    ep.funcLocStart = node.loc?.start?.line
+    ep.funcLocEnd = node.loc?.end?.line
+    return ep
+  }
+
+  /**
+   * 从 ruleConfig entrypoints 采集入口点
+   * @returns {void}
+   */
+  private collectRuleConfigEntryPoints(): void {
+    let rules: any[] = []
+    try {
+      rules = BasicRuleHandler.getRules() || []
+    } catch (e) {
+      return
+    }
+    if (!Array.isArray(rules)) return
+    for (const rule of rules) {
+      const entries = rule?.entrypoints
+      if (!Array.isArray(entries)) continue
+      for (const entryRule of entries) {
+        if (!entryRule?.functionName) continue
+        for (const [filename, modClos] of this.moduleScopes.entries()) {
+          if (!this.fileMatchesRulePath(filename, entryRule.filePath)) continue
+          const matched = this.findRuleEntryPointFclos(modClos, entryRule, filename)
+          if (!matched) continue
+          const ep = this.buildRuleEntryPoint(filename, modClos, matched, entryRule)
+          if (!ep) continue
+          const duplicate = this.entryPoints.some(
+            (item: any) =>
+              item.functionName === ep.functionName &&
+              item.filePath === ep.filePath &&
+              (item.funcReceiverType || '') === (ep.funcReceiverType || '')
+          )
+          if (!duplicate) this.entryPoints.push(ep)
+        }
+      }
+    }
   }
 
   /**
@@ -896,6 +1117,7 @@ class RustAnalyzer extends Analyzer {
     if (this.checkerManager && this.checkerManager.checkAtStartOfAnalyze) {
       this.checkerManager.checkAtStartOfAnalyze(this, null, null, null, null)
     }
+    this.collectRuleConfigEntryPoints()
     if (this.mainEntryPoints && Array.isArray(this.mainEntryPoints) && this.mainEntryPoints.length > 0) {
       this.entryPoints = [...this.mainEntryPoints, ...this.entryPoints]
     }
