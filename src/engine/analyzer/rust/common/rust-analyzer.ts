@@ -68,6 +68,12 @@ class RustAnalyzer extends Analyzer {
 
   private inlineModuleScopes = new Map<string, any>()
 
+  private typeScopes = new Map<string, any>()
+
+  private traitScopes = new Map<string, any>()
+
+  private traitImpls = new Map<string, Map<string, Map<string, any>>>()
+
   private rustAstParseManager: Record<string, any> = {}
 
   private rustProjectMeta: RustProjectMeta = {
@@ -302,6 +308,235 @@ class RustAnalyzer extends Analyzer {
       this.checkerManager.checkAtEndOfCompileUnit(this, null, null, state, null)
     }
     return modClos
+  }
+
+  /**
+   * 预处理阶段跳过 synthetic impl，避免创建与目标类型冲突的独立类作用域
+   * @param scope - 当前作用域
+   * @param cdef - ClassDefinition 节点
+   * @param state - 分析状态
+   * @returns {any} 类作用域或 UndefinedValue
+   */
+  preProcessClassDefinition(scope: any, cdef: any, state: any): any {
+    if (cdef?._meta?.kind === 'impl') {
+      return new UndefinedValue()
+    }
+    return super.preProcessClassDefinition(scope, cdef, state)
+  }
+
+  /**
+   * 注册 Rust 类型作用域索引
+   * @param scope - 所属模块作用域
+   * @param name - 类型名
+   * @param cscope - 类型类作用域
+   * @param meta - ClassDefinition 元数据
+   * @returns {void}
+   */
+  private registerRustTypeScope(scope: any, name: string, cscope: any, meta: any): void {
+    const modulePath = String(scope?.rustModulePath || scope?.sid || '')
+    const full = modulePath ? `${modulePath}::${name}` : name
+    this.typeScopes.set(full, cscope)
+    this.typeScopes.set(name, cscope)
+    if (meta?.kind === 'trait') {
+      this.traitScopes.set(full, cscope)
+      this.traitScopes.set(name, cscope)
+    }
+  }
+
+  /**
+   * 查找或创建 impl 目标类型的作用域
+   * @param scope - 当前作用域
+   * @param targetType - canonical 类型路径
+   * @param simpleName - 类型名末段
+   * @returns {any} 目标类型类作用域
+   */
+  private findRustTypeScope(scope: any, targetType: string, simpleName: string): any {
+    const normalized = targetType.replace(/^::/, '')
+    const candidates = [normalized, normalized.replace(/^crate::/, ''), normalized.replace(/^self::/, ''), simpleName]
+    for (const candidate of candidates) {
+      const found = this.typeScopes.get(candidate)
+      if (found) return found
+    }
+    let current = scope
+    while (current) {
+      const candidate = current.value?.[simpleName]
+      if (candidate && candidate.vtype === 'class') {
+        this.registerRustTypeScope(scope, simpleName, candidate, { kind: candidate.rustKind })
+        return candidate
+      }
+      if (!current.parent || current.parent === current) break
+      current = current.parent
+    }
+    const placeholder = Scope.createSubScope(simpleName, scope, 'class')
+    placeholder.rustKind = 'impl-target'
+    placeholder.rustPendingType = true
+    placeholder.rustImplDefs = []
+    placeholder._this = placeholder
+    this.registerRustTypeScope(scope, simpleName, placeholder, { kind: 'impl-target' })
+    return placeholder
+  }
+
+  /**
+   * 给 impl 方法绑定 receiver/type/trait 元数据
+   * @param targetScope - 目标类型作用域
+   * @param targetType - 目标类型路径
+   * @param traitPath - trait 路径
+   * @param methodName - 方法名
+   * @returns {any} 方法闭包
+   */
+  private attachRustMethod(targetScope: any, targetType: string, traitPath: string, methodName: string): any {
+    const fclos = targetScope.value?.[methodName]
+    if (!fclos || typeof fclos !== 'object') return undefined
+    fclos._this = targetScope
+    fclos.rustReceiverType = targetType
+    fclos.rustImplType = targetType
+    if (traitPath) fclos.rustTraitPath = traitPath
+    return fclos
+  }
+
+  /**
+   * 记录 trait impl 方法映射
+   * @param targetType - 目标类型路径
+   * @param traitPath - trait 路径
+   * @param methodNames - 方法名列表
+   * @param targetScope - 目标类型作用域
+   * @returns {void}
+   */
+  private recordRustTraitImpl(targetType: string, traitPath: string, methodNames: string[], targetScope: any): void {
+    let typeMap = this.traitImpls.get(targetType)
+    if (!typeMap) {
+      typeMap = new Map()
+      this.traitImpls.set(targetType, typeMap)
+    }
+    let traitMap = typeMap.get(traitPath)
+    if (!traitMap) {
+      traitMap = new Map()
+      typeMap.set(traitPath, traitMap)
+    }
+    for (const name of methodNames) {
+      const fclos = targetScope.value?.[name]
+      if (fclos) traitMap.set(name, fclos)
+    }
+  }
+
+  /**
+   * 将 trait 默认方法合并到目标类型作用域
+   * @param targetScope - 目标类型作用域
+   * @param traitPath - trait 路径
+   * @param traitMap - trait 方法映射
+   * @returns {void}
+   */
+  private mergeRustTraitDefaults(targetScope: any, traitPath: string, traitMap: Map<string, any>): void {
+    const traitScope = this.traitScopes.get(traitPath)
+    if (!traitScope || traitScope === targetScope) return
+    for (const name of Object.keys(traitScope.value || {})) {
+      if (targetScope.value[name]) continue
+      const source = traitScope.value[name]
+      const fdef = source?.ast?.fdef || source?.ast?.node
+      if (source?.vtype === 'fclos' && fdef?._meta?.hasDefaultBody) {
+        targetScope.value[name] = source
+        source._this = targetScope
+        traitMap.set(name, source)
+      }
+    }
+  }
+
+  /**
+   * 将 impl 块合并到目标类型作用域，保留结构体字段与 cdef 元数据
+   * @param scope - 当前作用域
+   * @param cdef - synthetic impl ClassDefinition 节点
+   * @param state - 分析状态
+   * @returns {any} 目标类型类作用域
+   */
+  /**
+   * 将 impl 块合并到目标类型作用域，保留结构体字段与 cdef 元数据
+   * @param scope - 当前作用域
+   * @param cdef - synthetic impl ClassDefinition 节点
+   * @param state - 分析状态
+   * @returns {any} 目标类型类作用域
+   */
+  private processRustImpl(scope: any, cdef: any, state: any): any {
+    const meta = cdef?._meta || {}
+    const targetType = String(meta.targetType || cdef?.id?.name || '__unknown_type__')
+    const simpleName = targetType.split('::').filter(Boolean).pop() || targetType
+    const targetScope = this.findRustTypeScope(scope, targetType, simpleName)
+    if (!Array.isArray(targetScope.rustImplDefs)) targetScope.rustImplDefs = []
+    targetScope.rustImplDefs.push(cdef)
+    const traitPath = meta.traitPath ? String(meta.traitPath) : ''
+
+    const oldThisFClos = this.thisFClos
+    this.entry_fclos = targetScope
+    this.thisFClos = targetScope
+    this.processInstruction(targetScope, cdef.body, state)
+
+    const methodNames: string[] = (cdef.body || [])
+      .filter((item: any) => item?.type === 'FunctionDefinition' && item?.id?.name)
+      .map((item: any) => item.id.name)
+    for (const name of methodNames) {
+      this.attachRustMethod(targetScope, targetType, traitPath, name)
+    }
+    if (traitPath) {
+      this.recordRustTraitImpl(targetType, traitPath, methodNames, targetScope)
+      const traitMap = this.traitImpls.get(targetType)?.get(traitPath)
+      if (traitMap) this.mergeRustTraitDefaults(targetScope, traitPath, traitMap)
+    }
+    this.bindRustScopeThis(targetScope)
+    this.thisFClos = oldThisFClos
+    return targetScope
+  }
+
+  /**
+   * 为目标类型作用域内的成员绑定 _this
+   * @param targetScope - 目标类型作用域
+   * @returns {void}
+   */
+  private bindRustScopeThis(targetScope: any): void {
+    for (const key of Object.keys(targetScope.value || {})) {
+      const value = targetScope.value[key]
+      if (value && typeof value === 'object' && !value._this) value._this = targetScope
+    }
+    targetScope._this = targetScope
+  }
+
+  /**
+   * 处理 Rust ClassDefinition：普通类型建类作用域，impl 合并到目标类型
+   * @param scope - 当前作用域
+   * @param cdef - ClassDefinition 节点
+   * @param state - 分析状态
+   * @returns {any} 类作用域
+   */
+  processClassDefinition(scope: any, cdef: any, state: any): any {
+    const meta = cdef?._meta || {}
+    if (meta.kind === 'impl') {
+      return this.processRustImpl(scope, cdef, state)
+    }
+    const name = cdef?.id?.name
+    if (!name) return new UndefinedValue()
+    const cscope = Scope.createSubScope(name, scope, 'class')
+    cscope.rustKind = meta.kind || 'class'
+    cscope.rustClassDef = cdef
+    if (!Array.isArray(cscope.rustImplDefs)) cscope.rustImplDefs = []
+    cscope.ast = cdef
+    cscope.ast.fdef = cdef
+    cscope.ast.cdef = cdef
+    cscope.modifier = cscope.modifier || {}
+    cscope.inits = cscope.inits || new Set()
+    if (!cscope.fdata) cscope.fdata = {}
+    if (typeof (this as any).resolveClassInheritance === 'function') {
+      ;(this as any).resolveClassInheritance(cscope, state)
+    }
+    this.registerRustTypeScope(scope, name, cscope, meta)
+    const oldThisFClos = this.thisFClos
+    this.entry_fclos = cscope
+    this.thisFClos = cscope
+    this.processInstruction(cscope, cdef.body, state)
+    for (const key of Object.keys(cscope.value || {})) {
+      const value = cscope.value[key]
+      if (value && typeof value === 'object') value._this = cscope
+    }
+    cscope._this = cscope
+    this.thisFClos = oldThisFClos
+    return cscope
   }
 
   /**
@@ -590,6 +825,9 @@ function getRustAnalyzerInternals(analyzer: any): {
   moduleScopes: Map<string, any>
   modulePathIndex: Map<string, string>
   inlineModuleScopes: Map<string, any>
+  typeScopes: Map<string, any>
+  traitScopes: Map<string, any>
+  traitImpls: Map<string, Map<string, Map<string, any>>>
   rustProjectMeta: RustProjectMeta
   rustAstParseManager: Record<string, any>
 } {
@@ -597,6 +835,9 @@ function getRustAnalyzerInternals(analyzer: any): {
     moduleScopes: analyzer.moduleScopes,
     modulePathIndex: analyzer.modulePathIndex,
     inlineModuleScopes: analyzer.inlineModuleScopes,
+    typeScopes: analyzer.typeScopes,
+    traitScopes: analyzer.traitScopes,
+    traitImpls: analyzer.traitImpls,
     rustProjectMeta: analyzer.rustProjectMeta,
     rustAstParseManager: analyzer.rustAstParseManager,
   }
