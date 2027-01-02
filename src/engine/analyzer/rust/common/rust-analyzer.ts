@@ -960,6 +960,114 @@ class RustAnalyzer extends Analyzer {
   }
 
   /**
+   * 沿作用域链查找局部变量记录的类型路径
+   * @param scope - 当前作用域
+   * @param name - 变量名
+   * @returns {string} 类型路径
+   */
+  private lookupRustLocalType(scope: any, name: string): string {
+    let current = scope
+    while (current) {
+      const types = current.rustLocalTypes
+      if (types && typeof types.get === 'function') {
+        const found = types.get(name)
+        if (typeof found === 'string' && found) return found
+      }
+      if (!current.parent || current.parent === current) break
+      current = current.parent
+    }
+    return ''
+  }
+
+  /**
+   * 在 AST 子树中查找可推断类型的调用/类型声明
+   * @param node - AST 节点
+   * @param sourcefile - 源码文件路径
+   * @param depth - 递归深度
+   * @returns {string} 类型路径
+   */
+  private inferRustTypeFromAst(node: any, sourcefile?: string, depth = 0): string {
+    if (!node || typeof node !== 'object' || depth > 8) return ''
+    if (Array.isArray(node)) {
+      for (const item of node) {
+        const found = this.inferRustTypeFromAst(item, sourcefile, depth + 1)
+        if (found) return found
+      }
+      return ''
+    }
+    if (node.type === 'CallExpression') {
+      const direct = this.inferRustCallResultType(undefined, node, sourcefile, undefined)
+      if (direct) return direct
+    }
+    if (node.varType) {
+      const declared = this.extractRustTypePath(node.varType, sourcefile)
+      if (declared) return declared
+    }
+    const keys = [
+      'init',
+      'object',
+      'arguments',
+      'expression',
+      'expressions',
+      'body',
+      'consequent',
+      'alternative',
+      'cases',
+      'left',
+      'right',
+      'callee',
+    ]
+    for (const key of keys) {
+      const child = node[key]
+      if (!child) continue
+      const found = this.inferRustTypeFromAst(child, sourcefile, depth + 1)
+      if (found) return found
+    }
+    return ''
+  }
+
+  /**
+   * 在变量声明时记录局部变量类型，并补充返回值类型元信息
+   * @param scope - 当前作用域
+   * @param node - VariableDeclaration 节点
+   * @param state - 分析状态
+   * @returns {any} 初始化值
+   */
+  processVariableDeclaration(scope: any, node: any, state: any): any {
+    const result = super.processVariableDeclaration(scope, node, state)
+    const name = node?.id?.name
+    if (!name || scope?.rustModulePath || node?._meta?.isUse) return result
+    const sourcefile = node?.loc?.sourcefile
+    const typePath =
+      (typeof result?.rustTypePath === 'string' && result.rustTypePath) ||
+      this.inferRustExpressionType(scope, node?.init, sourcefile, state) ||
+      this.extractRustTypePath(node?.varType, sourcefile) ||
+      this.inferRustTypeFromAst(node?.init, sourcefile)
+    if (!typePath) return result
+    if (!scope.rustLocalTypes) scope.rustLocalTypes = new Map()
+    scope.rustLocalTypes.set(name, typePath)
+    if (result && typeof result === 'object' && !result.rustTypePath) result.rustTypePath = typePath
+    return result
+  }
+
+  /**
+   * 推断标识符表达式的类型路径
+   * @param scope - 当前作用域
+   * @param expression - Identifier 节点
+   * @param sourcefile - 源码文件路径
+   * @param state - 分析状态
+   * @returns {string} 类型路径
+   */
+  private inferRustIdentifierType(scope: any, expression: any, sourcefile?: string, state?: any): string {
+    const value = this.lookupRustExpressionValue(scope, expression, state)
+    if (typeof value?.rustTypePath === 'string' && value.rustTypePath) return value.rustTypePath
+    const localType = this.lookupRustLocalType(scope, expression.name)
+    if (localType) return localType
+    const fileImports = sourcefile ? this.rustImportPaths.get(sourcefile) : undefined
+    return fileImports?.get(expression.name) || ''
+  }
+
+  /**
    * 推断 Rust 表达式结果类型路径
    * @param scope - 当前作用域
    * @param expression - 表达式节点
@@ -970,10 +1078,7 @@ class RustAnalyzer extends Analyzer {
   private inferRustExpressionType(scope: any, expression: any, sourcefile?: string, state?: any): string {
     if (!expression || typeof expression !== 'object') return ''
     if (expression.type === 'Identifier') {
-      const value = this.lookupRustExpressionValue(scope, expression, state)
-      if (typeof value?.rustTypePath === 'string' && value.rustTypePath) return value.rustTypePath
-      const fileImports = sourcefile ? this.rustImportPaths.get(sourcefile) : undefined
-      return fileImports?.get(expression.name) || ''
+      return this.inferRustIdentifierType(scope, expression, sourcefile, state)
     }
     if (expression.type === 'CallExpression') {
       return this.inferRustCallResultType(scope, expression, sourcefile, state)
