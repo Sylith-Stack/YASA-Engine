@@ -80,18 +80,27 @@ function getRustCallName(node: any): string {
  * @param callName - 点分调用名
  * @returns {boolean} 是否匹配
  */
+function matchRustCalleeType(rule: any, callName: string): boolean {
+  if (!rule.calleeType || rule.calleeType === '*') return true
+  const calleeType = String(rule.calleeType).replace(/::/g, '.')
+  return callName.startsWith(`${calleeType}.`) || callName.endsWith(`.${calleeType}`)
+}
+
+/**
+ * 判断规则是否匹配 Rust 调用
+ * @param rule - 规则项
+ * @param callName - 点分调用名
+ * @returns {boolean} 是否匹配
+ */
 function matchRustRule(rule: any, callName: string): boolean {
   if (!rule || !callName) return false
   if (typeof rule.fsig !== 'string' || !rule.fsig) return false
   if (rule.fsig === '*' && (!rule.calleeType || rule.calleeType === '*')) return true
   const expected = rule.fsig.replace(/::/g, '.')
-  const nameMatches = expected === callName || (expected.includes('.') && callName.endsWith(`.${expected}`))
-  if (!nameMatches) return false
-  if (rule.calleeType && rule.calleeType !== '*') {
-    const calleeType = String(rule.calleeType).replace(/::/g, '.')
-    if (!callName.startsWith(`${calleeType}.`) && !callName.endsWith(`.${calleeType}`)) return false
-  }
-  return true
+  const callLast = callName.split('.').pop()
+  const nameMatches =
+    expected === callName || expected === callLast || (expected.includes('.') && callName.endsWith(`.${expected}`))
+  return nameMatches && matchRustCalleeType(rule, callName)
 }
 
 /**
@@ -159,7 +168,9 @@ class RustDefaultTaintChecker extends TaintChecker {
     const callName = getRustCallName(node)
     const rules = this.checkerRuleConfigContent?.sources?.FuncCallReturnValueTaintSource
     if (!Array.isArray(rules)) return
+    const isMacro = node?._meta?.isMacro === true
     for (const rule of rules) {
+      if (isMacro && rule.includeMacro !== true) continue
       if (matchRustRule(rule, callName)) {
         IntroduceTaint.markTaintSource(ret, { path: node, kind: TAINT_TAG_NAME, replaceInheritedSource: true })
         break
@@ -182,7 +193,8 @@ class RustDefaultTaintChecker extends TaintChecker {
     if (!callName) return
     const fclos = info?.fclos
     const callInfo = info?.callInfo
-    const rule = rules.find((item: any) => matchRustRule(item, callName))
+    const isMacro = node?._meta?.isMacro === true
+    const rule = rules.find((item: any) => matchRustRule(item, callName) && !(isMacro && item.includeMacro !== true))
     if (!rule) return
     addMatchedSinkCount(1)
 
