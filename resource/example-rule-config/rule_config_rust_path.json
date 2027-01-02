@@ -45,6 +45,26 @@
           "scopeFile": "all",
           "scopeFunc": "all"
         }
+      ],
+      "FuncCallArgTaintSource": [
+        {
+          "fsig": "read_line",
+          "calleeType": "std::io::Stdin",
+          "args": [
+            "0"
+          ],
+          "scopeFile": "all",
+          "scopeFunc": "all"
+        },
+        {
+          "fsig": "read_to_string",
+          "calleeType": "std::io::Stdin",
+          "args": [
+            "0"
+          ],
+          "scopeFile": "all",
+          "scopeFunc": "all"
+        }
       ]
     },
     "sinks": {
@@ -531,6 +551,244 @@
           ],
           "attribute": "RustPathTraversal",
           "fsig": "tokio.fs.OpenOptions.open"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustPathTraversal",
+          "fsig": "std.fs.File.create_new"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustPathTraversal",
+          "fsig": "std.fs.read_dir"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustPathTraversal",
+          "fsig": "std.fs.create_dir"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustPathTraversal",
+          "fsig": "std.fs.create_dir_all"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustPathTraversal",
+          "fsig": "std.fs.remove_dir"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustPathTraversal",
+          "fsig": "std.fs.set_permissions"
+        },
+        {
+          "args": [
+            "0",
+            "1"
+          ],
+          "attribute": "RustPathTraversal",
+          "fsig": "std.fs.hard_link"
+        },
+        {
+          "args": [
+            "0",
+            "1"
+          ],
+          "attribute": "RustPathTraversal",
+          "fsig": "std.fs.symlink"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustPathTraversal",
+          "fsig": "std.fs.read_link"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustPathTraversal",
+          "fsig": "std.fs.metadata"
+        },
+        {
+          "args": [
+            "0",
+            "1"
+          ],
+          "attribute": "RustPathTraversal",
+          "fsig": "std.os.unix.fs.symlink"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustPathTraversal",
+          "fsig": "tokio.fs.File.open"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustPathTraversal",
+          "fsig": "tokio.fs.File.create"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustPathTraversal",
+          "fsig": "tokio.fs.File.create_new"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustPathTraversal",
+          "fsig": "tokio.fs.remove_file"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustPathTraversal",
+          "fsig": "tokio.fs.remove_dir"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustPathTraversal",
+          "fsig": "tokio.fs.remove_dir_all"
+        },
+        {
+          "args": [
+            "0",
+            "1"
+          ],
+          "attribute": "RustPathTraversal",
+          "fsig": "tokio.fs.copy"
+        },
+        {
+          "args": [
+            "0",
+            "1"
+          ],
+          "attribute": "RustPathTraversal",
+          "fsig": "tokio.fs.rename"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustPathTraversal",
+          "fsig": "tokio.fs.read_dir"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustPathTraversal",
+          "fsig": "tokio.fs.create_dir"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustPathTraversal",
+          "fsig": "tokio.fs.create_dir_all"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustPathTraversal",
+          "fsig": "tokio.fs.set_permissions"
+        },
+        {
+          "args": [
+            "0",
+            "1"
+          ],
+          "attribute": "RustPathTraversal",
+          "fsig": "tokio.fs.hard_link"
+        },
+        {
+          "args": [
+            "0",
+            "1"
+          ],
+          "attribute": "RustPathTraversal",
+          "fsig": "tokio.fs.symlink"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustPathTraversal",
+          "fsig": "tokio.fs.read_link"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustPathTraversal",
+          "fsig": "tokio.fs.metadata"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustPathTraversal",
+          "fsig": "actix_files.NamedFile.open"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustPathTraversal",
+          "fsig": "actix_web.NamedFile.open"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustPathTraversal",
+          "fsig": "rocket.fs.NamedFile.open"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustPathTraversal",
+          "fsig": "warp.fs.file"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustPathTraversal",
+          "fsig": "tower_http.services.ServeFile.new"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustPathTraversal",
+          "fsig": "tower_http.services.ServeDir.new"
         }
       ]
     },
