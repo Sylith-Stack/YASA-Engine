@@ -136,7 +136,7 @@ function matchRustRule(rule: any, callName: string, node?: any, state?: any): bo
   if (!rule || !callName) return false
   if (typeof rule.fsig !== 'string' || !rule.fsig) return false
   if (!matchRustScopeFile(rule, node) || !matchRustScopeFunc(rule, state)) return false
-  if (rule.fsig === '*' && (!rule.calleeType || rule.calleeType === '*')) return true
+  if (rule.fsig === '*') return matchRustCalleeType(rule, callName)
   const expected = rule.fsig.replace(/::/g, '.')
   const callLast = callName.split('.').pop()
   const nameMatches =
