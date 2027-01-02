@@ -36,6 +36,29 @@ const PATH_BUILDER_METHODS = new Set(['join', 'with_file_name', 'with_extension'
 
 const REQWEST_CLIENT_METHODS = new Set(['get', 'post', 'put', 'delete', 'patch', 'head', 'request'])
 
+const RUST_CALLBACK_METHODS = new Set([
+  'map',
+  'and_then',
+  'or_else',
+  'unwrap_or_else',
+  'for_each',
+  'filter',
+  'filter_map',
+  'flat_map',
+  'inspect',
+  'any',
+  'all',
+  'find',
+  'find_map',
+  'retain',
+  'try_for_each',
+  'sort_by',
+  'sort_by_key',
+  'take_while',
+  'skip_while',
+  'fold',
+])
+
 /**
  * 从大写开头的 owner 路径推断关联函数返回类型
  * @param rustPath - 规范化调用路径（`::` 或 `.` 分隔）
@@ -122,6 +145,7 @@ function inferRustMethodReturnType(receiverType: string, methodName: string): st
 
 module.exports = {
   RUST_SELF_RETURNING_METHODS,
+  RUST_CALLBACK_METHODS,
   inferRustPathCallResultType,
   inferRustMethodReturnType,
 }

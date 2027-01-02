@@ -16,7 +16,7 @@ const EntryPointConfig = require('../../common/entrypoint/current-entrypoint')
 const { handleException } = require('../../common/exception-handler')
 const EntryPoint = require('../../common/entrypoint/entrypoint')
 const { SymbolValue } = require('../../common/value/symbolic')
-const { inferRustPathCallResultType, inferRustMethodReturnType } = require('./rust-builtins')
+const { RUST_CALLBACK_METHODS, inferRustPathCallResultType, inferRustMethodReturnType } = require('./rust-builtins')
 
 const RUST_LIB_PUBLIC_ENTRYPOINT_BUDGET = 50
 
@@ -1318,6 +1318,72 @@ class RustAnalyzer extends Analyzer {
    * @returns {any} 调用结果
    */
   /**
+   * 收集高阶方法 receiver 与普通参数的值作为闭包实参候选
+   * @param scope - 当前作用域
+   * @param node - CallExpression 节点
+   * @param state - 分析状态
+   * @returns {any[]} 候选实参值
+   */
+  private collectRustCallbackSampleValues(scope: any, node: any, state: any): any[] {
+    const values: any[] = []
+    try {
+      const receiver = this.lookupRustExpressionValue(scope, node?.callee?.object, state)
+      const receiverValue = receiver || this.processInstruction(scope, node?.callee?.object, state)
+      if (receiverValue && receiverValue.vtype !== 'undefine') values.push(receiverValue)
+    } catch (e) {
+      // ignore receiver evaluation failure
+    }
+    for (const arg of node?.arguments || []) {
+      if (!arg || arg.type === 'FunctionDefinition') continue
+      try {
+        const argValue = this.processInstruction(scope, arg, state)
+        if (argValue && argValue.vtype !== 'undefine') values.push(argValue)
+      } catch (e) {
+        // ignore argument evaluation failure
+      }
+    }
+    return values
+  }
+
+  /**
+   * 执行高阶方法中的闭包参数（map/for_each/filter 等）
+   * @param scope - 当前作用域
+   * @param node - CallExpression 节点
+   * @param state - 分析状态
+   * @param result - 外层调用返回值
+   * @returns {void}
+   */
+  private executeRustCallbackArguments(scope: any, node: any, state: any, result: any): void {
+    const meta = node?._meta || {}
+    if (!meta.isMethodCall || !RUST_CALLBACK_METHODS.has(meta.rustMethod)) return
+    const callbackNodes = (node?.arguments || []).filter((arg: any) => arg?.type === 'FunctionDefinition')
+    if (callbackNodes.length === 0) return
+    const sampleValues = this.collectRustCallbackSampleValues(scope, node, state)
+    for (const fnNode of callbackNodes) {
+      let fclos: any
+      try {
+        fclos = this.processInstruction(scope, fnNode, state)
+      } catch (e) {
+        continue
+      }
+      if (!fclos || fclos.vtype !== 'fclos') continue
+      const paramCount = Array.isArray(fnNode.parameters) ? fnNode.parameters.length : 0
+      const argValues: any[] = []
+      for (let i = 0; i < paramCount; i++) {
+        argValues.push(sampleValues[Math.min(i, sampleValues.length - 1)])
+      }
+      try {
+        const callbackReturn = this.processAndCallFuncDef(scope, fnNode, fclos, state, argValues)
+        if (callbackReturn?.taint?.isTaintedRec && result?.taint?.propagateFrom) {
+          result.taint.propagateFrom(callbackReturn)
+        }
+      } catch (e) {
+        // ignore callback execution failure
+      }
+    }
+  }
+
+  /**
    * 处理函数调用：规范化路径、传递 receiver 实例字段并附加返回类型
    * @param scope - 当前作用域
    * @param node - CallExpression 节点
@@ -1334,6 +1400,7 @@ class RustAnalyzer extends Analyzer {
       if (pushedReceiver) this.rustSelfReceivers.pop()
     }
     this.annotateRustCallResult(scope, node, state, result)
+    this.executeRustCallbackArguments(scope, node, state, result)
     return result
   }
 
