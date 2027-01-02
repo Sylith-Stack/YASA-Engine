@@ -1,9 +1,18 @@
 [
   {
-    "checkerIds": ["taint_flow_rust_input"],
+    "checkerIds": [
+      "taint_flow_rust_input"
+    ],
     "sources": {
       "FuncCallReturnValueTaintSource": [
-        { "fsig": "std.env.args", "values": ["0"], "scopeFile": "all", "scopeFunc": "all" }
+        {
+          "fsig": "std.env.args",
+          "values": [
+            "0"
+          ],
+          "scopeFile": "all",
+          "scopeFunc": "all"
+        }
       ],
       "TaintSource": [
         {
@@ -16,10 +25,11 @@
     "sinks": {
       "FuncCallTaintSink": [
         {
-          "args": ["0"],
+          "args": [
+            "0"
+          ],
           "attribute": "RustPathTraversal",
-          "fsig": "open",
-          "scopeFile": "src/disk/fs.rs"
+          "fsig": "tokio.fs.OpenOptions.open"
         }
       ]
     },

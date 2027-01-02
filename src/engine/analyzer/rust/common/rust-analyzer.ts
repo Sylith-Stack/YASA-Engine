@@ -17,6 +17,18 @@ const { handleException } = require('../../common/exception-handler')
 const EntryPoint = require('../../common/entrypoint/entrypoint')
 const { SymbolValue } = require('../../common/value/symbolic')
 
+const RUST_SELF_RETURNING_METHODS = new Set([
+  'read',
+  'write',
+  'append',
+  'truncate',
+  'create',
+  'create_new',
+  'clone',
+  'as_ref',
+  'as_mut',
+])
+
 const {
   valueUtil: {
     ValueUtil: { Scoped, UndefinedValue, VoidValue },
@@ -859,6 +871,161 @@ class RustAnalyzer extends Analyzer {
   }
 
   /**
+   * 从类型 AST 提取并规范化 canonical 类型路径
+   * @param typeNode - 类型节点
+   * @param sourcefile - 源码文件路径
+   * @returns {string} canonical 类型路径
+   */
+  private extractRustTypePath(typeNode: any, sourcefile?: string): string {
+    if (!typeNode || typeof typeNode !== 'object') return ''
+    const nodeType = typeNode.type
+    if (nodeType === 'PointerType' || nodeType === 'ReferenceType') {
+      return this.extractRustTypePath(typeNode.element, sourcefile)
+    }
+    const rawPath = String(typeNode._meta?.rustPath || typeNode.id?.name || '')
+    if (!rawPath) return ''
+    const parts = rawPath.split('::').filter(Boolean)
+    const simpleName = parts[parts.length - 1] || ''
+    if (
+      ['Arc', 'Box', 'Rc', 'RefCell', 'Mutex', 'RwLock', 'Option', 'Result'].includes(simpleName) &&
+      Array.isArray(typeNode.typeArguments) &&
+      typeNode.typeArguments.length > 0
+    ) {
+      return this.extractRustTypePath(typeNode.typeArguments[0], sourcefile)
+    }
+    return this.resolveRustImportPath(undefined, rawPath, sourcefile)
+  }
+
+  /**
+   * 读取 Rust 标识符变量的当前值
+   * @param scope - 当前作用域
+   * @param expression - Identifier 表达式
+   * @param state - 分析状态
+   * @returns {any} 变量值
+   */
+  private lookupRustExpressionValue(scope: any, expression: any, state: any): any {
+    if (!scope || !expression || expression.type !== 'Identifier') return undefined
+    try {
+      return this.getMemberValueNoCreate(scope, expression, state)
+    } catch (e) {
+      return undefined
+    }
+  }
+
+  /**
+   * 从模块/类型作用域查找函数闭包
+   * @param sourcefile - 源码文件路径
+   * @param functionName - 函数名
+   * @returns {any} 函数闭包
+   */
+  private findRustFunctionFclos(sourcefile: string | undefined, functionName: string): any {
+    if (!functionName) return undefined
+    if (sourcefile) {
+      const modScope = this.moduleScopes.get(sourcefile)
+      const direct = modScope?.value?.[functionName] || modScope?.members?.get?.(functionName)
+      if (direct?.vtype === 'fclos') return direct
+    }
+    for (const modScope of this.moduleScopes.values()) {
+      const direct = modScope?.value?.[functionName] || modScope?.members?.get?.(functionName)
+      if (direct?.vtype === 'fclos') return direct
+    }
+    return undefined
+  }
+
+  /**
+   * 推断 Rust 工具/构造函数的返回类型路径
+   * @param scope - 当前作用域
+   * @param expression - CallExpression 节点
+   * @param sourcefile - 源码文件路径
+   * @param state - 分析状态
+   * @returns {string} 类型路径
+   */
+  private inferRustCallResultType(scope: any, expression: any, sourcefile: string | undefined, state: any): string {
+    const meta = expression?._meta || {}
+    if (typeof meta.rustPath === 'string' && meta.rustPath) {
+      const separator = meta.rustPath.includes('::') ? '::' : '.'
+      const parts = meta.rustPath.split(separator).filter(Boolean)
+      if (parts.length >= 2) {
+        const ownerName = parts[parts.length - 2] || ''
+        if (/^[A-Z]/.test(ownerName)) return parts.slice(0, -1).join('::')
+      } else if (parts.length === 1) {
+        const fclos = this.findRustFunctionFclos(sourcefile, parts[0])
+        if (fclos?.rustReturnType) return fclos.rustReturnType
+      }
+    }
+    if (meta.isMethodCall && meta.rustMethod && RUST_SELF_RETURNING_METHODS.has(meta.rustMethod)) {
+      return this.inferRustExpressionType(scope, expression.callee?.object, sourcefile, state)
+    }
+    return ''
+  }
+
+  /**
+   * 推断 Rust 表达式结果类型路径
+   * @param scope - 当前作用域
+   * @param expression - 表达式节点
+   * @param sourcefile - 源码文件路径
+   * @param state - 分析状态
+   * @returns {string} 类型路径
+   */
+  private inferRustExpressionType(scope: any, expression: any, sourcefile?: string, state?: any): string {
+    if (!expression || typeof expression !== 'object') return ''
+    if (expression.type === 'Identifier') {
+      const value = this.lookupRustExpressionValue(scope, expression, state)
+      if (typeof value?.rustTypePath === 'string' && value.rustTypePath) return value.rustTypePath
+      const fileImports = sourcefile ? this.rustImportPaths.get(sourcefile) : undefined
+      return fileImports?.get(expression.name) || ''
+    }
+    if (expression.type === 'CallExpression') {
+      return this.inferRustCallResultType(scope, expression, sourcefile, state)
+    }
+    if (expression.type === 'DereferenceExpression' || expression.type === 'ReferenceExpression') {
+      return this.inferRustExpressionType(scope, expression.argument || expression.expression, sourcefile, state)
+    }
+    if (expression.type === 'Sequence' && Array.isArray(expression.expressions) && expression.expressions.length > 0) {
+      return this.inferRustExpressionType(
+        scope,
+        expression.expressions[expression.expressions.length - 1],
+        sourcefile,
+        state
+      )
+    }
+    return ''
+  }
+
+  /**
+   * 为 Rust 调用返回值附加类型路径，供后续方法链规则匹配
+   * @param scope - 当前作用域
+   * @param node - CallExpression 节点
+   * @param state - 分析状态
+   * @param result - 调用返回值
+   * @returns {void}
+   */
+  private annotateRustCallResult(scope: any, node: any, state: any, result: any): void {
+    if (!result || typeof result !== 'object') return
+    const sourcefile = node?.loc?.sourcefile
+    const typePath = this.inferRustCallResultType(scope, node, sourcefile, state)
+    if (typePath) result.rustTypePath = typePath
+  }
+
+  /**
+   * 为 Rust 函数闭包记录返回类型元信息
+   * @param fclos - 函数闭包
+   * @param node - FunctionDefinition 节点
+   * @param scope - 声明作用域
+   * @param state - 分析状态
+   * @returns {void}
+   */
+  postProcessFunctionDefinition(fclos: any, node: any, scope: any, state: any): void {
+    super.postProcessFunctionDefinition(fclos, node, scope, state)
+    const returnType = this.extractRustTypePath(node?.returnType, node?.loc?.sourcefile)
+    if (!returnType) return
+    if (fclos && fclos.vtype === 'fclos') fclos.rustReturnType = returnType
+    const functionName = node?.id?.name
+    const stored = functionName ? scope?.value?.[functionName] : undefined
+    if (stored && stored.vtype === 'fclos') stored.rustReturnType = returnType
+  }
+
+  /**
    * 识别并解析 Rust 路径根标识符，普通标识符走基类实现
    * @param scope - 当前作用域
    * @param node - Identifier 节点
@@ -893,13 +1060,16 @@ class RustAnalyzer extends Analyzer {
         meta.rustPath = resolved
       }
     } else if (meta.isMethodCall && meta.rustMethod) {
-      const receiverType = this.resolveRustReceiverPath(node?.callee?.object, sourcefile)
+      const inferredType = this.inferRustExpressionType(scope, node?.callee?.object, sourcefile, state)
+      const receiverType = inferredType || this.resolveRustReceiverPath(node?.callee?.object, sourcefile)
       if (receiverType) {
         meta.originalRustPath = `${receiverType}::${meta.rustMethod}`
         meta.rustPath = `${receiverType}::${meta.rustMethod}`
       }
     }
-    return super.processCallExpression(scope, node, state)
+    const result = super.processCallExpression(scope, node, state)
+    this.annotateRustCallResult(scope, node, state, result)
+    return result
   }
 
   /**

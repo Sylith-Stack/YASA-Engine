@@ -52,7 +52,7 @@ describe('Rust ruleConfig entrypoint path flow', function () {
     if (!binary) this.skip()
   })
 
-  it('propagates entrypoint path parameter through self/super calls to scoped open sink', async function () {
+  it('propagates entrypoint path parameter through self/super calls to OpenOptions.open sink', async function () {
     if (!binary) this.skip()
     const report = '/tmp/yasa-rust-path-entrypoint'
     if (fs.existsSync(report)) fs.rmSync(report, { recursive: true, force: true })
@@ -77,6 +77,7 @@ describe('Rust ruleConfig entrypoint path flow', function () {
     assert.strictEqual(results.length, 1, `expected one finding, got ${results.length}`)
     const attrs = results.flatMap((r: any) => r.sinkInfo?.sinkAttribute || [])
     assert.ok(attrs.includes('RustPathTraversal'), `missing RustPathTraversal: ${JSON.stringify(attrs)}`)
+    assert.strictEqual(results[0].sinkInfo?.sinkRule, 'tokio.fs.OpenOptions.open')
     const uri = results[0].locations?.[0]?.physicalLocation?.artifactLocation?.uri || ''
     assert.ok(uri.endsWith('src/disk/fs.rs'), `unexpected sink file: ${uri}`)
     const config = JSON.parse(fs.readFileSync(PATH_CONFIG, 'utf8'))
