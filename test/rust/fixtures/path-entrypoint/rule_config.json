@@ -29,7 +29,8 @@
             "0"
           ],
           "attribute": "RustPathTraversal",
-          "fsig": "tokio.fs.OpenOptions.open"
+          "fsig": "tokio.fs.OpenOptions.open",
+          "scopeFunc": "open_file"
         }
       ]
     },

@@ -102,16 +102,33 @@ function matchRustScopeFile(rule: any, node: any): boolean {
 }
 
 /**
+ * 判断规则的 scopeFunc 是否匹配当前调用所在函数
+ * @param rule - 规则项
+ * @param state - 分析状态
+ * @returns {boolean} 是否匹配
+ */
+function matchRustScopeFunc(rule: any, state: any): boolean {
+  if (!rule.scopeFunc || rule.scopeFunc === 'all') return true
+  const stack = state?.callstack
+  if (!Array.isArray(stack) || stack.length === 0) return false
+  const frame = stack[stack.length - 1]
+  const node = frame?.ast?.fdef || frame?.ast?.node || frame?.ast
+  const functionName = node?.id?.name
+  return functionName === rule.scopeFunc
+}
+
+/**
  * 判断规则是否匹配 Rust 调用
  * @param rule - 规则项
  * @param callName - 点分调用名
  * @param node - CallExpression 节点
+ * @param state - 分析状态
  * @returns {boolean} 是否匹配
  */
-function matchRustRule(rule: any, callName: string, node?: any): boolean {
+function matchRustRule(rule: any, callName: string, node?: any, state?: any): boolean {
   if (!rule || !callName) return false
   if (typeof rule.fsig !== 'string' || !rule.fsig) return false
-  if (!matchRustScopeFile(rule, node)) return false
+  if (!matchRustScopeFile(rule, node) || !matchRustScopeFunc(rule, state)) return false
   if (rule.fsig === '*' && (!rule.calleeType || rule.calleeType === '*')) return true
   const expected = rule.fsig.replace(/::/g, '.')
   const callLast = callName.split('.').pop()
@@ -188,7 +205,7 @@ class RustDefaultTaintChecker extends TaintChecker {
     const isMacro = node?._meta?.isMacro === true
     for (const rule of rules) {
       if (isMacro && rule.includeMacro !== true) continue
-      if (matchRustRule(rule, callName, node)) {
+      if (matchRustRule(rule, callName, node, state)) {
         IntroduceTaint.markTaintSource(ret, { path: node, kind: TAINT_TAG_NAME, replaceInheritedSource: true })
         break
       }
@@ -255,7 +272,7 @@ class RustDefaultTaintChecker extends TaintChecker {
     const callInfo = info?.callInfo
     const isMacro = node?._meta?.isMacro === true
     const rule = rules.find(
-      (item: any) => matchRustRule(item, callName, node) && !(isMacro && item.includeMacro !== true)
+      (item: any) => matchRustRule(item, callName, node, state) && !(isMacro && item.includeMacro !== true)
     )
     if (!rule) return
     addMatchedSinkCount(1)

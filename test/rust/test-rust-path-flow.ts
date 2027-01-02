@@ -85,4 +85,33 @@ describe('Rust ruleConfig entrypoint path flow', function () {
     assert.ok(sinks.includes('std.fs.OpenOptions.open'))
     assert.ok(sinks.includes('tokio.fs.OpenOptions.open'))
   })
+
+  it('does not match scoped sink rules when current function differs', async function () {
+    if (!binary) this.skip()
+    const wrongRuleConfig = '/tmp/yasa-rust-path-wrong-scope.json'
+    const config = JSON.parse(fs.readFileSync(RULE_CONFIG, 'utf8'))
+    config[0].sinks.FuncCallTaintSink[0].scopeFunc = 'different_function'
+    fs.writeFileSync(wrongRuleConfig, JSON.stringify(config, null, 2))
+    const report = '/tmp/yasa-rust-path-wrong-scope'
+    if (fs.existsSync(report)) fs.rmSync(report, { recursive: true, force: true })
+    resetConfig()
+    await execute(null, [
+      FIXTURE,
+      '--ruleConfigFile',
+      wrongRuleConfig,
+      '--checkerPackIds',
+      'taint-flow-rust-default',
+      '--language',
+      'rust',
+      '--uastSDKPath',
+      binary,
+      '--report',
+      report,
+    ])
+    const sarifPath = path.join(report, 'report.sarif')
+    const results = fs.existsSync(sarifPath)
+      ? JSON.parse(fs.readFileSync(sarifPath, 'utf8')).runs?.flatMap((run: any) => run.results || []) || []
+      : []
+    assert.strictEqual(results.length, 0, 'scoped sink rule should not match different function')
+  })
 })
