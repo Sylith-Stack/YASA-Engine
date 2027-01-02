@@ -36,6 +36,8 @@ const PATH_BUILDER_METHODS = new Set(['join', 'with_file_name', 'with_extension'
 
 const REQWEST_CLIENT_METHODS = new Set(['get', 'post', 'put', 'delete', 'patch', 'head', 'request'])
 
+const RUST_CONTAINER_WRITE_METHODS = new Set(['push', 'insert', 'append', 'extend', 'put', 'add', 'set'])
+
 const RUST_CALLBACK_METHODS = new Set([
   'map',
   'and_then',
@@ -145,6 +147,7 @@ function inferRustMethodReturnType(receiverType: string, methodName: string): st
 
 module.exports = {
   RUST_SELF_RETURNING_METHODS,
+  RUST_CONTAINER_WRITE_METHODS,
   RUST_CALLBACK_METHODS,
   inferRustPathCallResultType,
   inferRustMethodReturnType,

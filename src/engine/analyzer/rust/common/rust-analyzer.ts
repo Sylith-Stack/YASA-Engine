@@ -16,7 +16,12 @@ const EntryPointConfig = require('../../common/entrypoint/current-entrypoint')
 const { handleException } = require('../../common/exception-handler')
 const EntryPoint = require('../../common/entrypoint/entrypoint')
 const { SymbolValue } = require('../../common/value/symbolic')
-const { RUST_CALLBACK_METHODS, inferRustPathCallResultType, inferRustMethodReturnType } = require('./rust-builtins')
+const {
+  RUST_CALLBACK_METHODS,
+  RUST_CONTAINER_WRITE_METHODS,
+  inferRustPathCallResultType,
+  inferRustMethodReturnType,
+} = require('./rust-builtins')
 
 const RUST_LIB_PUBLIC_ENTRYPOINT_BUDGET = 50
 
@@ -83,6 +88,8 @@ class RustAnalyzer extends Analyzer {
   private rustLibPublicEntryCount = 0
 
   private rustSelfReceivers: any[] = []
+
+  private rustCallResults = new WeakMap<object, any>()
 
   private rustAstParseManager: Record<string, any> = {}
 
@@ -1431,6 +1438,22 @@ class RustAnalyzer extends Analyzer {
   }
 
   /**
+   * 获取方法调用 receiver 的当前值（支持变量与链式调用缓存）
+   * @param scope - 当前作用域
+   * @param node - CallExpression 节点
+   * @param state - 分析状态
+   * @returns {any} receiver 值
+   */
+  private getRustReceiverValue(scope: any, node: any, state: any): any {
+    const object = node?.callee?.object
+    if (!object || typeof object !== 'object') return undefined
+    if (object.type === 'Identifier') return this.lookupRustExpressionValue(scope, object, state)
+    if (object.type === 'CallExpression') return this.rustCallResults.get(object)
+    if (object.type === 'ThisExpression') return this.rustSelfReceivers[this.rustSelfReceivers.length - 1]
+    return undefined
+  }
+
+  /**
    * 为方法调用压入 receiver 实例值，供方法体内 self 字段读取
    * @param scope - 当前作用域
    * @param node - CallExpression 节点
@@ -1442,7 +1465,7 @@ class RustAnalyzer extends Analyzer {
     if (!meta.isMethodCall || !node?.callee?.object || node.callee.object.type === 'ThisExpression') {
       return false
     }
-    const receiverValue = this.lookupRustExpressionValue(scope, node.callee.object, state)
+    const receiverValue = this.getRustReceiverValue(scope, node, state)
     if (!receiverValue || typeof receiverValue !== 'object' || receiverValue.vtype === 'undefine') {
       return false
     }
@@ -1457,6 +1480,63 @@ class RustAnalyzer extends Analyzer {
    * @param state - 分析状态
    * @returns {any} 调用结果
    */
+  /**
+   * 读取普通参数值（避免对 Identifier 重新触发求值）
+   * @param scope - 当前作用域
+   * @param arg - 参数节点
+   * @param state - 分析状态
+   * @returns {any} 参数值
+   */
+  private getRustArgumentValue(scope: any, arg: any, state: any): any {
+    if (!arg) return undefined
+    if (arg.type === 'Identifier') return this.lookupRustExpressionValue(scope, arg, state)
+    try {
+      return this.processInstruction(scope, arg, state)
+    } catch (e) {
+      return undefined
+    }
+  }
+
+  /**
+   * 向目标值复制污点标记与原有 tag trace
+   * @param source - 源值
+   * @param target - 目标值
+   * @returns {void}
+   */
+  private copyRustTaintWithTraces(source: any, target: any): void {
+    if (!source?.taint || !target?.taint) return
+    target.taint.propagateFrom(source)
+    const traces = source.taint.getTagTracesMap?.()
+    if (!traces) return
+    for (const [tag, trace] of traces.entries()) {
+      if (Array.isArray(trace) && trace.length > 0) target.taint.materializeTagTrace?.(tag, trace)
+    }
+  }
+
+  /**
+   * 将容器写方法参数污点传播到 receiver 容器（push/insert/append 等）
+   * @param scope - 当前作用域
+   * @param node - CallExpression 节点
+   * @param state - 分析状态
+   * @returns {void}
+   */
+  private propagateRustContainerWrite(scope: any, node: any, state: any): void {
+    const meta = node?._meta || {}
+    if (!meta.isMethodCall || !RUST_CONTAINER_WRITE_METHODS.has(meta.rustMethod)) return
+    if (!node?.callee?.object || node.callee.object.type !== 'Identifier') return
+    const receiverValue = this.getRustReceiverValue(scope, node, state)
+    if (!receiverValue?.taint) return
+    for (const arg of node.arguments || []) {
+      const argValue = this.getRustArgumentValue(scope, arg, state)
+      if (argValue?.taint?.isTaintedRec) {
+        this.copyRustTaintWithTraces(argValue, receiverValue)
+        if (!receiverValue.value || typeof receiverValue.value !== 'object') receiverValue.value = {}
+        receiverValue.value.__rustContainerSource = argValue
+        receiverValue.__rustContainerTainted = true
+      }
+    }
+  }
+
   /**
    * 收集高阶方法 receiver 与普通参数的值作为闭包实参候选
    * @param scope - 当前作用域
@@ -1539,7 +1619,20 @@ class RustAnalyzer extends Analyzer {
     } finally {
       if (pushedReceiver) this.rustSelfReceivers.pop()
     }
+    if (result && typeof result === 'object') {
+      this.rustCallResults.set(node, result)
+      const meta = node?._meta || {}
+      const receiverValue = this.getRustReceiverValue(scope, node, state)
+      if (meta.isMethodCall && receiverValue?.__rustContainerTainted && result.taint) {
+        const sourceRef = receiverValue.value?.__rustContainerSource || receiverValue
+        this.copyRustTaintWithTraces(sourceRef, result)
+        if (!result.value || typeof result.value !== 'object') result.value = {}
+        result.value.__rustContainerSource = sourceRef
+        result.__rustContainerTainted = true
+      }
+    }
     this.annotateRustCallResult(scope, node, state, result)
+    this.propagateRustContainerWrite(scope, node, state)
     this.executeRustCallbackArguments(scope, node, state, result)
     return result
   }
