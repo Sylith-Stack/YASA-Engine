@@ -941,6 +941,55 @@ class RustAnalyzer extends Analyzer {
   }
 
   /**
+   * 判断是否为智能指针包装类型构造调用
+   * @param ownerName - 类型名
+   * @param methodName - 方法名
+   * @returns {boolean} 是否为智能指针构造
+   */
+  private isRustSmartPointerConstructor(ownerName: string, methodName: string): boolean {
+    return (
+      ['Box', 'Arc', 'Rc', 'Mutex', 'RwLock', 'RefCell'].includes(ownerName) &&
+      ['new', 'from', 'default'].includes(methodName)
+    )
+  }
+
+  /**
+   * 推断路径调用返回类型（含智能指针内部类型解包）
+   * @param scope - 当前作用域
+   * @param expression - CallExpression 节点
+   * @param sourcefile - 源码文件路径
+   * @param state - 分析状态
+   * @param resolvedPath - 已解析 import 别名的调用路径
+   * @returns {string} 返回类型路径
+   */
+  private inferRustPathCallType(
+    scope: any,
+    expression: any,
+    sourcefile: string | undefined,
+    state: any,
+    resolvedPath: string
+  ): string {
+    const pathType = inferRustPathCallResultType(resolvedPath)
+    const separator = resolvedPath.includes('::') ? '::' : '.'
+    const parts = resolvedPath.split(separator).filter(Boolean)
+    if (pathType) {
+      const ownerName = parts[parts.length - 2] || ''
+      const methodName = parts[parts.length - 1] || ''
+      if (this.isRustSmartPointerConstructor(ownerName, methodName)) {
+        const firstArg = expression.arguments?.[0]
+        const innerType = firstArg ? this.inferRustExpressionType(scope, firstArg, sourcefile, state) : ''
+        if (innerType) return innerType
+      }
+      return pathType
+    }
+    if (parts.length === 1) {
+      const fclos = this.findRustFunctionFclos(sourcefile, parts[0])
+      if (fclos?.rustReturnType) return fclos.rustReturnType
+    }
+    return ''
+  }
+
+  /**
    * 推断 Rust 工具/构造函数的返回类型路径
    * @param scope - 当前作用域
    * @param expression - CallExpression 节点
@@ -959,14 +1008,7 @@ class RustAnalyzer extends Analyzer {
     }
     if (typeof meta.rustPath === 'string' && meta.rustPath) {
       const resolvedPath = this.resolveRustImportPath(undefined, meta.rustPath, sourcefile)
-      const pathType = inferRustPathCallResultType(resolvedPath)
-      if (pathType) return pathType
-      const separator = resolvedPath.includes('::') ? '::' : '.'
-      const parts = resolvedPath.split(separator).filter(Boolean)
-      if (parts.length === 1) {
-        const fclos = this.findRustFunctionFclos(sourcefile, parts[0])
-        if (fclos?.rustReturnType) return fclos.rustReturnType
-      }
+      return this.inferRustPathCallType(scope, expression, sourcefile, state, resolvedPath)
     }
     return ''
   }
@@ -1087,18 +1129,11 @@ class RustAnalyzer extends Analyzer {
    * @param state - 分析状态
    * @returns {string} 类型路径
    */
-  private inferRustExpressionType(scope: any, expression: any, sourcefile?: string, state?: any): string {
-    if (!expression || typeof expression !== 'object') return ''
-    if (expression.type === 'Identifier') {
-      return this.inferRustIdentifierType(scope, expression, sourcefile, state)
-    }
-    if (expression.type === 'CallExpression') {
-      return this.inferRustCallResultType(scope, expression, sourcefile, state)
-    }
+  private inferRustCompositeExpressionType(scope: any, expression: any, sourcefile?: string, state?: any): string {
     if (expression.type === 'ObjectExpression') {
       const meta = expression._meta || {}
       const typeName = String(meta.typeName || expression.id?.name || '')
-      if (typeName) return this.resolveRustImportPath(undefined, typeName, sourcefile)
+      return typeName ? this.resolveRustImportPath(undefined, typeName, sourcefile) : ''
     }
     if (expression.type === 'DereferenceExpression' || expression.type === 'ReferenceExpression') {
       return this.inferRustExpressionType(scope, expression.argument || expression.expression, sourcefile, state)
@@ -1112,6 +1147,25 @@ class RustAnalyzer extends Analyzer {
       )
     }
     return ''
+  }
+
+  /**
+   * 推断 Rust 表达式结果类型路径
+   * @param scope - 当前作用域
+   * @param expression - 表达式节点
+   * @param sourcefile - 源码文件路径
+   * @param state - 分析状态
+   * @returns {string} 类型路径
+   */
+  private inferRustExpressionType(scope: any, expression: any, sourcefile?: string, state?: any): string {
+    if (!expression || typeof expression !== 'object') return ''
+    if (expression.type === 'Identifier') {
+      return this.inferRustIdentifierType(scope, expression, sourcefile, state)
+    }
+    if (expression.type === 'CallExpression') {
+      return this.inferRustCallResultType(scope, expression, sourcefile, state)
+    }
+    return this.inferRustCompositeExpressionType(scope, expression, sourcefile, state)
   }
 
   /**
