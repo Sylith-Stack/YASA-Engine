@@ -16,20 +16,9 @@ const EntryPointConfig = require('../../common/entrypoint/current-entrypoint')
 const { handleException } = require('../../common/exception-handler')
 const EntryPoint = require('../../common/entrypoint/entrypoint')
 const { SymbolValue } = require('../../common/value/symbolic')
+const { inferRustPathCallResultType, inferRustMethodReturnType } = require('./rust-builtins')
 
 const RUST_LIB_PUBLIC_ENTRYPOINT_BUDGET = 50
-
-const RUST_SELF_RETURNING_METHODS = new Set([
-  'read',
-  'write',
-  'append',
-  'truncate',
-  'create',
-  'create_new',
-  'clone',
-  'as_ref',
-  'as_mut',
-])
 
 const {
   valueUtil: {
@@ -948,19 +937,23 @@ class RustAnalyzer extends Analyzer {
    */
   private inferRustCallResultType(scope: any, expression: any, sourcefile: string | undefined, state: any): string {
     const meta = expression?._meta || {}
+    if (meta.isMethodCall && meta.rustMethod) {
+      const receiverType = this.inferRustExpressionType(scope, expression.callee?.object, sourcefile, state)
+      if (receiverType) {
+        const methodType = inferRustMethodReturnType(receiverType, meta.rustMethod)
+        if (methodType) return methodType
+      }
+    }
     if (typeof meta.rustPath === 'string' && meta.rustPath) {
-      const separator = meta.rustPath.includes('::') ? '::' : '.'
-      const parts = meta.rustPath.split(separator).filter(Boolean)
-      if (parts.length >= 2) {
-        const ownerName = parts[parts.length - 2] || ''
-        if (/^[A-Z]/.test(ownerName)) return parts.slice(0, -1).join('::')
-      } else if (parts.length === 1) {
+      const resolvedPath = this.resolveRustImportPath(undefined, meta.rustPath, sourcefile)
+      const pathType = inferRustPathCallResultType(resolvedPath)
+      if (pathType) return pathType
+      const separator = resolvedPath.includes('::') ? '::' : '.'
+      const parts = resolvedPath.split(separator).filter(Boolean)
+      if (parts.length === 1) {
         const fclos = this.findRustFunctionFclos(sourcefile, parts[0])
         if (fclos?.rustReturnType) return fclos.rustReturnType
       }
-    }
-    if (meta.isMethodCall && meta.rustMethod && RUST_SELF_RETURNING_METHODS.has(meta.rustMethod)) {
-      return this.inferRustExpressionType(scope, expression.callee?.object, sourcefile, state)
     }
     return ''
   }
