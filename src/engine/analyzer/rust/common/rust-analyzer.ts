@@ -1065,6 +1065,8 @@ class RustAnalyzer extends Analyzer {
     const knownReturnType = RUST_FUNCTION_RETURN_TYPES[resolvedPath]
     if (knownReturnType) return knownReturnType
     if (parts.length === 1) {
+      const typeScope = this.resolveRustTypeScopeByName(parts[0], sourcefile)
+      if (typeScope?.rustClassDef?._meta?.isTupleStruct) return typeScope.sid || parts[0]
       const fclos = this.findRustFunctionFclos(sourcefile, parts[0])
       if (fclos?.rustReturnType) return fclos.rustReturnType
     }
@@ -1432,6 +1434,23 @@ class RustAnalyzer extends Analyzer {
   }
 
   /**
+   * 解析 `self.0` 形式的元组字段访问
+   * @param node - MemberAccess 节点
+   * @param state - 分析状态
+   * @returns {any} 字段值
+   */
+  private resolveRustComputedSelfTupleField(node: any, state: any): any {
+    if (!node?.computed || !node?._meta?.tupleIndex || node.object?.type !== 'ThisExpression') {
+      return undefined
+    }
+    const { property } = node
+    const fieldName = String(property?.value ?? property?.name ?? '')
+    const selfReceiver = this.rustSelfReceivers[this.rustSelfReceivers.length - 1]
+    if (!selfReceiver || fieldName === '') return undefined
+    return this.lookupRustReceiverField(selfReceiver, fieldName, state)
+  }
+
+  /**
    * 解析 Rust 成员访问：类型关联函数、impl/trait 方法与 default 方法
    * @param scope - 当前作用域
    * @param node - MemberAccess 节点
@@ -1440,6 +1459,8 @@ class RustAnalyzer extends Analyzer {
    */
   processMemberAccess(scope: any, node: any, state: any): any {
     const property = node?.property
+    const tupleField = this.resolveRustComputedSelfTupleField(node, state)
+    if (tupleField !== undefined) return tupleField
     if (node && !node.computed && property?.type === 'Identifier' && property.name) {
       const sourcefile = node?.loc?.sourcefile
       const methodName = property.name
@@ -1708,6 +1729,69 @@ class RustAnalyzer extends Analyzer {
   }
 
   /**
+   * 解析元组结构体直接构造调用对应的类型作用域
+   * @param node - CallExpression 节点
+   * @returns {any} 元组结构体类型作用域
+   */
+  private resolveRustTupleStructScope(node: any): any {
+    const meta = node?._meta || {}
+    if (meta.isMethodCall || typeof meta.rustPath !== 'string' || !meta.rustPath) return undefined
+    if (node?.callee?.type !== 'Identifier') return undefined
+    const separator = meta.rustPath.includes('::') ? '::' : '.'
+    const parts = meta.rustPath.split(separator).filter(Boolean)
+    const typeName = parts[parts.length - 1] || ''
+    if (!typeName) return undefined
+    const sourcefile = node?.loc?.sourcefile
+    const typeScope =
+      this.resolveRustTypeScopeByName(parts.join('::'), sourcefile) ||
+      this.resolveRustTypeScopeByName(typeName, sourcefile)
+    return typeScope?.rustClassDef?._meta?.isTupleStruct ? typeScope : undefined
+  }
+
+  /**
+   * 为元组结构体对象值绑定位置字段与污点
+   * @param result - 构造结果值
+   * @param fields - 结构体字段声明列表
+   * @param node - CallExpression 节点
+   * @param scope - 当前作用域
+   * @param state - 分析状态
+   * @returns {void}
+   */
+  private bindRustTupleStructFields(result: any, fields: any[], node: any, scope: any, state: any): void {
+    for (let index = 0; index < fields.length; index++) {
+      const argValue = this.getRustArgumentValue(scope, node.arguments?.[index], state)
+      if (!argValue) continue
+      result.value[String(index)] = argValue
+      if (argValue.taint?.isTaintedRec) this.copyRustTaintWithTraces(argValue, result)
+    }
+  }
+
+  /**
+   * 构造 Rust 元组结构体直接构造调用（Wrapper(arg)）的对象值并绑定字段
+   * @param scope - 当前作用域
+   * @param node - CallExpression 节点
+   * @param state - 分析状态
+   * @returns {any} 构造结果值，非元组结构体构造返回 undefined
+   */
+  private constructRustTupleStruct(scope: any, node: any, state: any): any {
+    const typeScope = this.resolveRustTupleStructScope(node)
+    if (!typeScope) return undefined
+    const typeName = String(typeScope.sid || '')
+    const loc = node?.loc?.start || {}
+    const result = new Scoped(scope.qid, {
+      sid: `<tupleStruct_${typeName}_${loc.line || 0}_${loc.column || 0}>`,
+      parent: scope,
+      ast: node,
+      _skipRegister: true,
+    })
+    const classDef = typeScope.rustClassDef
+    const fields = Array.isArray(classDef?.body) ? classDef.body : []
+    this.bindRustTupleStructFields(result, fields, node, scope, state)
+    result.rustTypePath = typeName
+    return result
+  }
+
+  /**
    * 解包 Box::new/Arc::new 等智能指针包装的内联闭包或闭包变量值
    * @param scope - 当前作用域
    * @param node - CallExpression 节点
@@ -1744,6 +1828,11 @@ class RustAnalyzer extends Analyzer {
    */
   processCallExpression(scope: any, node: any, state: any): any {
     this.normalizeRustCallMeta(scope, node, state)
+    const tupleStructValue = this.constructRustTupleStruct(scope, node, state)
+    if (tupleStructValue) {
+      this.rustCallResults.set(node, tupleStructValue)
+      return tupleStructValue
+    }
     const pushedReceiver = this.pushRustCallReceiver(scope, node, state)
     let result: any
     try {
