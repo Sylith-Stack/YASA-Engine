@@ -268,6 +268,32 @@ class RustDefaultTaintChecker extends TaintChecker {
   }
 
   /**
+   * 将 FuncCallArgTaintSource 规则匹配到的参数标记为 source
+   * @param node - CallExpression 节点
+   * @param state - 分析状态
+   * @param info - 附加信息
+   * @param callName - 点分调用名
+   * @returns {void}
+   */
+  private applyRustArgSources(node: any, state: any, info: any, callName: string): void {
+    const rules = this.checkerRuleConfigContent?.sources?.FuncCallArgTaintSource
+    if (!Array.isArray(rules) || rules.length === 0 || !callName) return
+    const isMacro = node?._meta?.isMacro === true
+    const fclos = info?.fclos
+    const callInfo = info?.callInfo
+    for (const rule of rules) {
+      if (isMacro && rule.includeMacro !== true) continue
+      if (!matchRustRule(rule, callName, node, state)) continue
+      const args = BasicRuleHandler.prepareArgs(callInfo, fclos, rule)
+      const kind = rule.kind || TAINT_TAG_NAME
+      for (const arg of args || []) {
+        if (!arg) continue
+        IntroduceTaint.markTaintSource(arg, { path: node, kind })
+      }
+    }
+  }
+
+  /**
    * 对已匹配的 Rust sanitizer 规则附加 sanitizer tag
    * @param analyzer - 分析器
    * @param scope - 作用域
@@ -354,6 +380,7 @@ class RustDefaultTaintChecker extends TaintChecker {
     if (!Array.isArray(rules) || rules.length === 0) return
     const callName = getRustCallName(node)
     if (!callName) return
+    this.applyRustArgSources(node, state, info, callName)
     const fclos = info?.fclos
     const callInfo = info?.callInfo
     const isMacro = node?._meta?.isMacro === true

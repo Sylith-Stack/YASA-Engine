@@ -38,6 +38,11 @@ const REQWEST_CLIENT_METHODS = new Set(['get', 'post', 'put', 'delete', 'patch',
 
 const RUST_CONTAINER_WRITE_METHODS = new Set(['push', 'insert', 'append', 'extend', 'put', 'add', 'set'])
 
+const RUST_FUNCTION_RETURN_TYPES: Record<string, string> = {
+  'std::io::stdin': 'std::io::Stdin',
+  'tokio::io::stdin': 'tokio::io::Stdin',
+}
+
 const RUST_CALLBACK_METHODS = new Set([
   'map',
   'and_then',
@@ -149,6 +154,7 @@ module.exports = {
   RUST_SELF_RETURNING_METHODS,
   RUST_CONTAINER_WRITE_METHODS,
   RUST_CALLBACK_METHODS,
+  RUST_FUNCTION_RETURN_TYPES,
   inferRustPathCallResultType,
   inferRustMethodReturnType,
 }

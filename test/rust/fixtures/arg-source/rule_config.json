@@ -1,0 +1,32 @@
+[
+  {
+    "checkerIds": ["taint_flow_rust_input"],
+    "sources": {
+      "FuncCallReturnValueTaintSource": [
+        { "fsig": "std.env.args", "values": ["0"], "scopeFile": "all", "scopeFunc": "all" }
+      ],
+      "FuncCallArgTaintSource": [
+        {
+          "fsig": "read_line",
+          "calleeType": "std::io::Stdin",
+          "args": ["0"],
+          "scopeFile": "all",
+          "scopeFunc": "all"
+        },
+        {
+          "fsig": "fill_input",
+          "args": ["0"],
+          "scopeFile": "all",
+          "scopeFunc": "all"
+        }
+      ]
+    },
+    "sinks": {
+      "FuncCallTaintSink": [
+        { "args": ["0"], "attribute": "RustCommandInjection", "fsig": "std.process.Command.new" },
+        { "args": ["0"], "attribute": "RustCommandInjection", "fsig": "std.process.Command.arg" }
+      ]
+    },
+    "sanitizers": {}
+  }
+]

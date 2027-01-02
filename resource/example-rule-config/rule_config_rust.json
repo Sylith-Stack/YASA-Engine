@@ -45,6 +45,26 @@
           "scopeFile": "all",
           "scopeFunc": "all"
         }
+      ],
+      "FuncCallArgTaintSource": [
+        {
+          "fsig": "read_line",
+          "calleeType": "std::io::Stdin",
+          "args": [
+            "0"
+          ],
+          "scopeFile": "all",
+          "scopeFunc": "all"
+        },
+        {
+          "fsig": "read_to_string",
+          "calleeType": "std::io::Stdin",
+          "args": [
+            "0"
+          ],
+          "scopeFile": "all",
+          "scopeFunc": "all"
+        }
       ]
     },
     "sinks": {

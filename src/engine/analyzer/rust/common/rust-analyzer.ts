@@ -19,6 +19,7 @@ const { SymbolValue } = require('../../common/value/symbolic')
 const {
   RUST_CALLBACK_METHODS,
   RUST_CONTAINER_WRITE_METHODS,
+  RUST_FUNCTION_RETURN_TYPES,
   inferRustPathCallResultType,
   inferRustMethodReturnType,
 } = require('./rust-builtins')
@@ -989,6 +990,8 @@ class RustAnalyzer extends Analyzer {
       }
       return pathType
     }
+    const knownReturnType = RUST_FUNCTION_RETURN_TYPES[resolvedPath]
+    if (knownReturnType) return knownReturnType
     if (parts.length === 1) {
       const fclos = this.findRustFunctionFclos(sourcefile, parts[0])
       if (fclos?.rustReturnType) return fclos.rustReturnType
