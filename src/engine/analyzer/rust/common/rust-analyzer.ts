@@ -86,6 +86,8 @@ class RustAnalyzer extends Analyzer {
 
   private rustImportPaths = new Map<string, Map<string, string>>()
 
+  private rustGlobImports = new Map<string, any[]>()
+
   private rustLibPublicEntryCount = 0
 
   private rustSelfReceivers: any[] = []
@@ -656,13 +658,11 @@ class RustAnalyzer extends Analyzer {
   }
 
   /**
-   * 解析 Rust `use` 目标模块作用域
-   * @param modulePath - `from` 路径（如 core_lib::config）
-   * @param node - ImportExpression 节点
-   * @returns {any} 目标作用域或 null
+   * 按完整模块路径查找模块作用域
+   * @param targetPath - 规范模块路径
+   * @returns {any} 模块作用域或 null
    */
-  private resolveRustModuleScope(modulePath: string, node: any): any {
-    const targetPath = this.normalizeModulePath(modulePath, node)
+  private tryResolveRustModuleScopePath(targetPath: string): any {
     if (!targetPath) return null
     if (this.inlineModuleScopes.has(targetPath)) return this.inlineModuleScopes.get(targetPath)
     const file = this.modulePathIndex.get(targetPath)
@@ -682,6 +682,48 @@ class RustAnalyzer extends Analyzer {
         const resolved = this.descendModuleScope(scope, parts.slice(i))
         if (resolved) return resolved
       }
+    }
+    return null
+  }
+
+  /**
+   * 生成相对/父模块 use 路径的候选规范路径
+   * @param targetPath - normalizeModulePath 后的路径
+   * @param node - ImportExpression 节点
+   * @returns {string[]} 候选模块路径
+   */
+  private buildRustModulePathCandidates(targetPath: string, node: any): string[] {
+    const candidates = [targetPath]
+    const current = this.getRustModulePathForNode(node)
+    if (!current) return candidates
+    const currentParts = current.split('::').filter(Boolean)
+    if (targetPath.startsWith('super::')) {
+      const rest = targetPath.split('::').filter((part) => part !== 'super')
+      const parent = currentParts.slice(0, -1)
+      candidates.push([...parent, ...rest].join('::'))
+    } else if (targetPath.startsWith('self::')) {
+      const rest = targetPath.split('::').filter((part) => part !== 'self')
+      candidates.push([...currentParts, ...rest].join('::'))
+    } else if (!targetPath.includes('::') || !this.inlineModuleScopes.has(targetPath.split('::')[0])) {
+      for (let i = currentParts.length; i > 0; i--) {
+        candidates.push([...currentParts.slice(0, i), targetPath].join('::'))
+      }
+    }
+    return Array.from(new Set(candidates))
+  }
+
+  /**
+   * 解析 Rust `use` / `mod` 导入目标模块作用域
+   * @param modulePath - `from` 路径（如 core_lib::config）
+   * @param node - ImportExpression 节点
+   * @returns {any} 目标作用域或 null
+   */
+  private resolveRustModuleScope(modulePath: string, node: any): any {
+    const targetPath = this.normalizeModulePath(modulePath, node)
+    if (!targetPath) return null
+    for (const candidate of this.buildRustModulePathCandidates(targetPath, node)) {
+      const resolved = this.tryResolveRustModuleScopePath(candidate)
+      if (resolved) return resolved
     }
     return null
   }
@@ -707,6 +749,7 @@ class RustAnalyzer extends Analyzer {
       return this.createRustImportPlaceholder(importedName, importPath)
     }
     if (importedName === '*') {
+      if (targetScope) this.recordRustGlobImport(node?.loc?.sourcefile, targetScope)
       return targetScope
     }
     const imported =
@@ -731,6 +774,35 @@ class RustAnalyzer extends Analyzer {
       this.rustImportPaths.set(sourcefile, map)
     }
     map.set(localName, importPath)
+  }
+
+  /**
+   * 记录文件级 glob import 目标模块作用域
+   * @param sourcefile - 源文件路径
+   * @param targetScope - 被导入模块作用域
+   * @returns {void}
+   */
+  private recordRustGlobImport(sourcefile: string | undefined, targetScope: any): void {
+    if (!sourcefile || !targetScope) return
+    const list = this.rustGlobImports.get(sourcefile) || []
+    if (!list.includes(targetScope)) list.push(targetScope)
+    this.rustGlobImports.set(sourcefile, list)
+  }
+
+  /**
+   * 在文件 glob import 模块中查找符号
+   * @param sourcefile - 源文件路径
+   * @param name - 符号名
+   * @returns {any} 符号值
+   */
+  private findRustGlobSymbol(sourcefile: string | undefined, name: string): any {
+    if (!sourcefile || !name) return undefined
+    const scopes = this.rustGlobImports.get(sourcefile) || []
+    for (const scope of scopes) {
+      const value = scope?.value?.[name] || scope?.members?.get?.(name)
+      if (value) return value
+    }
+    return undefined
   }
 
   /**
@@ -1278,6 +1350,8 @@ class RustAnalyzer extends Analyzer {
     if (moduleType?.vtype === 'class') return moduleType
     const imported = sourcefile ? this.rustImportPaths.get(sourcefile)?.get(name) : undefined
     if (imported) return this.typeScopes.get(imported) || this.typeScopes.get(imported.split('::').pop() || '')
+    const globValue = this.findRustGlobSymbol(sourcefile, name)
+    if (globValue?.vtype === 'class') return globValue
     return undefined
   }
 
@@ -1397,7 +1471,25 @@ class RustAnalyzer extends Analyzer {
   }
 
   /**
-   * 识别并解析 Rust 路径根标识符，普通标识符走基类实现
+   * 判断标识符是否在局部作用域中已有绑定
+   * @param scope - 当前作用域
+   * @param name - 标识符名
+   * @returns {boolean} 是否存在局部绑定
+   */
+  private hasRustLocalBinding(scope: any, name: string): boolean {
+    let current = scope
+    while (current) {
+      if (current.value && Object.prototype.hasOwnProperty.call(current.value, name)) return true
+      if (current.members?.has?.(name)) return true
+      if (current.ast?.hasDecl?.(name)) return true
+      if (!current.parent || current.parent === current) break
+      current = current.parent
+    }
+    return false
+  }
+
+  /**
+   * 识别并解析 Rust 路径根标识符与 glob import 符号，普通标识符走基类实现
    * @param scope - 当前作用域
    * @param node - Identifier 节点
    * @param state - 分析状态
@@ -1408,6 +1500,15 @@ class RustAnalyzer extends Analyzer {
     if (name === 'super' || name === 'crate' || name === 'self') {
       const rootScope = this.resolveRustPathRoot(scope, node, name)
       if (rootScope) return rootScope
+    }
+    if (name && !this.hasRustLocalBinding(scope, name)) {
+      const globValue = this.findRustGlobSymbol(node?.loc?.sourcefile, name)
+      if (globValue) {
+        if (globValue.vtype === 'fclos') globValue._this = this.topScope
+        const info = { res: globValue }
+        this.checkerManager?.checkAtIdentifier?.(this, scope, node, state, info)
+        return info.res
+      }
     }
     return super.processIdentifier(scope, node, state)
   }
