@@ -438,6 +438,41 @@
           "args": [
             "0"
           ],
+          "attribute": "RustDeserialization",
+          "fsig": "bincode.serde.decode_from_slice"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustDeserialization",
+          "fsig": "bincode.serde.borrow_decode_from_slice"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustDeserialization",
+          "fsig": "bincode.serde.decode_from_reader"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustDeserialization",
+          "fsig": "bincode.serde.borrow_decode_from_reader"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustDeserialization",
+          "fsig": "bincode.serde.decode_from_std_read"
+        },
+        {
+          "args": [
+            "0"
+          ],
           "attribute": "RustPathTraversal",
           "fsig": "std.fs.read"
         },
