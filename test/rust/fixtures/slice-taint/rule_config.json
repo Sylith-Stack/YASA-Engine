@@ -1,0 +1,20 @@
+[
+  {
+    "checkerIds": ["taint_flow_rust_input"],
+    "sources": {
+      "FuncCallReturnValueTaintSource": [
+        { "fsig": "std.env.args", "values": ["0"], "scopeFile": "all", "scopeFunc": "all" }
+      ]
+    },
+    "sinks": {
+      "FuncCallTaintSink": [
+        {
+          "args": ["0"],
+          "attribute": "RustDeserialization",
+          "fsig": "bincode.serde.decode_from_slice"
+        }
+      ]
+    },
+    "sanitizers": {}
+  }
+]

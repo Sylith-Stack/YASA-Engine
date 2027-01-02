@@ -1459,6 +1459,13 @@ class RustAnalyzer extends Analyzer {
    */
   processMemberAccess(scope: any, node: any, state: any): any {
     const property = node?.property
+    if (node?.computed && property?.type === 'SliceExpression') {
+      const objectValue = this.processInstruction(scope, node.object, state)
+      for (const key of ['start', 'end', 'step']) {
+        if (property[key]) this.processInstruction(scope, property[key], state)
+      }
+      return objectValue
+    }
     const tupleField = this.resolveRustComputedSelfTupleField(node, state)
     if (tupleField !== undefined) return tupleField
     if (node && !node.computed && property?.type === 'Identifier' && property.name) {
