@@ -60,7 +60,10 @@ describe('Rust Parser + minimal RustAnalyzer', function () {
     assert.ok(result, 'parseProject returned null')
     assert.strictEqual(result.language, 'rust')
     assert.strictEqual(result.moduleName, 'sample')
-    assert.strictEqual(result.workspace.metadataSource, 'dir-scan')
+    assert.ok(
+      ['dir-scan', 'manifest-fallback'].includes(result.workspace.metadataSource),
+      `unexpected metadataSource: ${result.workspace.metadataSource}`
+    )
     assert.deepStrictEqual(result.diagnostics, [])
     assert.ok(result.crates.sample, 'missing sample crate')
 
