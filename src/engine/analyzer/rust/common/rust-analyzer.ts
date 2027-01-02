@@ -1708,6 +1708,34 @@ class RustAnalyzer extends Analyzer {
   }
 
   /**
+   * 解包 Box::new/Arc::new 等智能指针包装的内联闭包或闭包变量值
+   * @param scope - 当前作用域
+   * @param node - CallExpression 节点
+   * @param state - 分析状态
+   * @returns {any} 内部闭包值
+   */
+  private extractRustInlineClosureValue(scope: any, node: any, state: any): any {
+    const meta = node?._meta || {}
+    if (!meta.isPathCall || typeof meta.rustPath !== 'string' || !meta.rustPath) return undefined
+    const separator = meta.rustPath.includes('::') ? '::' : '.'
+    const parts = meta.rustPath.split(separator).filter(Boolean)
+    const owner = parts[parts.length - 2] || ''
+    const method = parts[parts.length - 1] || ''
+    if (!['Box', 'Arc', 'Rc', 'Mutex', 'RwLock', 'RefCell'].includes(owner) || method !== 'new') {
+      return undefined
+    }
+    const firstArg = node?.arguments?.[0]
+    if (!firstArg) return undefined
+    if (firstArg.type === 'Identifier') return this.lookupRustExpressionValue(scope, firstArg, state)
+    if (firstArg.type !== 'FunctionDefinition') return undefined
+    try {
+      return this.processInstruction(scope, firstArg, state)
+    } catch (e) {
+      return undefined
+    }
+  }
+
+  /**
    * 处理函数调用：规范化路径、传递 receiver 实例字段并附加返回类型
    * @param scope - 当前作用域
    * @param node - CallExpression 节点
@@ -1723,6 +1751,8 @@ class RustAnalyzer extends Analyzer {
     } finally {
       if (pushedReceiver) this.rustSelfReceivers.pop()
     }
+    const inlineClosureValue = this.extractRustInlineClosureValue(scope, node, state)
+    if (inlineClosureValue) return inlineClosureValue
     if (result && typeof result === 'object') {
       this.rustCallResults.set(node, result)
       const meta = node?._meta || {}
