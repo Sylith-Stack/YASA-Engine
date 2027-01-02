@@ -82,6 +82,8 @@ class RustAnalyzer extends Analyzer {
 
   private rustLibPublicEntryCount = 0
 
+  private rustSelfReceivers: any[] = []
+
   private rustAstParseManager: Record<string, any> = {}
 
   private rustProjectMeta: RustProjectMeta = {
@@ -1184,6 +1186,30 @@ class RustAnalyzer extends Analyzer {
   }
 
   /**
+   * 从 receiver 实例值中读取字段值
+   * @param receiverValue - receiver 值
+   * @param fieldName - 字段名
+   * @param state - 分析状态
+   * @returns {any} 字段值
+   */
+  private lookupRustReceiverField(receiverValue: any, fieldName: string, state: any): any {
+    if (!receiverValue || typeof receiverValue !== 'object') return undefined
+    const valueMap = receiverValue.value
+    if (valueMap && typeof valueMap === 'object' && Object.prototype.hasOwnProperty.call(valueMap, fieldName)) {
+      return valueMap[fieldName]
+    }
+    const fields = receiverValue._field || receiverValue.fields
+    if (fields && typeof fields === 'object' && Object.prototype.hasOwnProperty.call(fields, fieldName)) {
+      return fields[fieldName]
+    }
+    try {
+      return this.getMemberValueNoCreate(receiverValue, { type: 'Identifier', name: fieldName }, state)
+    } catch (e) {
+      return undefined
+    }
+  }
+
+  /**
    * 解析 Rust 成员访问：类型关联函数、impl/trait 方法与 default 方法
    * @param scope - 当前作用域
    * @param node - MemberAccess 节点
@@ -1200,8 +1226,15 @@ class RustAnalyzer extends Analyzer {
         const associated = typeScope?.value?.[methodName]
         if (associated?.vtype === 'fclos') return associated
       }
-      if (node.object?.type === 'ThisExpression' && this.thisFClos?.value?.[methodName]?.vtype === 'fclos') {
-        return this.thisFClos.value[methodName]
+      if (node.object?.type === 'ThisExpression') {
+        if (this.thisFClos?.value?.[methodName]?.vtype === 'fclos') {
+          return this.thisFClos.value[methodName]
+        }
+        const selfReceiver = this.rustSelfReceivers[this.rustSelfReceivers.length - 1]
+        if (selfReceiver) {
+          const fieldValue = this.lookupRustReceiverField(selfReceiver, methodName, state)
+          if (fieldValue !== undefined) return fieldValue
+        }
       }
       const receiverType = this.inferRustExpressionType(scope, node.object, sourcefile, state)
       if (receiverType) {
@@ -1230,13 +1263,13 @@ class RustAnalyzer extends Analyzer {
   }
 
   /**
-   * 处理函数调用前规范化导入路径，供 checker 匹配 canonical sink/source 路径
+   * 规范化调用节点元数据：解析 import 别名与 receiver 类型路径
    * @param scope - 当前作用域
    * @param node - CallExpression 节点
    * @param state - 分析状态
-   * @returns {any} 调用结果
+   * @returns {void}
    */
-  processCallExpression(scope: any, node: any, state: any): any {
+  private normalizeRustCallMeta(scope: any, node: any, state: any): void {
     const meta = node?._meta || {}
     const sourcefile = node?.loc?.sourcefile
     if (typeof meta.rustPath === 'string' && meta.rustPath) {
@@ -1255,7 +1288,51 @@ class RustAnalyzer extends Analyzer {
         meta.rustPath = `${receiverType}::${meta.rustMethod}`
       }
     }
-    const result = super.processCallExpression(scope, node, state)
+  }
+
+  /**
+   * 为方法调用压入 receiver 实例值，供方法体内 self 字段读取
+   * @param scope - 当前作用域
+   * @param node - CallExpression 节点
+   * @param state - 分析状态
+   * @returns {boolean} 是否压入
+   */
+  private pushRustCallReceiver(scope: any, node: any, state: any): boolean {
+    const meta = node?._meta || {}
+    if (!meta.isMethodCall || !node?.callee?.object || node.callee.object.type === 'ThisExpression') {
+      return false
+    }
+    const receiverValue = this.lookupRustExpressionValue(scope, node.callee.object, state)
+    if (!receiverValue || typeof receiverValue !== 'object' || receiverValue.vtype === 'undefine') {
+      return false
+    }
+    this.rustSelfReceivers.push(receiverValue)
+    return true
+  }
+
+  /**
+   * 处理函数调用前规范化导入路径，供 checker 匹配 canonical sink/source 路径
+   * @param scope - 当前作用域
+   * @param node - CallExpression 节点
+   * @param state - 分析状态
+   * @returns {any} 调用结果
+   */
+  /**
+   * 处理函数调用：规范化路径、传递 receiver 实例字段并附加返回类型
+   * @param scope - 当前作用域
+   * @param node - CallExpression 节点
+   * @param state - 分析状态
+   * @returns {any} 调用结果
+   */
+  processCallExpression(scope: any, node: any, state: any): any {
+    this.normalizeRustCallMeta(scope, node, state)
+    const pushedReceiver = this.pushRustCallReceiver(scope, node, state)
+    let result: any
+    try {
+      result = super.processCallExpression(scope, node, state)
+    } finally {
+      if (pushedReceiver) this.rustSelfReceivers.pop()
+    }
     this.annotateRustCallResult(scope, node, state, result)
     return result
   }
