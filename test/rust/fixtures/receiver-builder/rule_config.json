@@ -1,0 +1,33 @@
+[
+  {
+    "checkerIds": ["taint_flow_rust_input"],
+    "sources": {
+      "FuncCallReturnValueTaintSource": [
+        { "fsig": "std.env.args", "values": ["0"], "scopeFile": "all", "scopeFunc": "all" }
+      ]
+    },
+    "sinks": {
+      "FuncCallTaintSink": [
+        {
+          "args": ["0"],
+          "attribute": "RustSSRF",
+          "fsig": "ureq.Agent.get",
+          "calleeType": "ureq::Agent"
+        },
+        {
+          "args": ["0"],
+          "attribute": "RustSSRF",
+          "fsig": "get",
+          "calleeType": "reqwest::Client"
+        },
+        {
+          "args": ["0"],
+          "attribute": "WrongReceiverType",
+          "fsig": "get",
+          "calleeType": "std::time::Duration"
+        }
+      ]
+    },
+    "sanitizers": {}
+  }
+]

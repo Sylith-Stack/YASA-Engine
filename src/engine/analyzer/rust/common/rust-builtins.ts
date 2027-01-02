@@ -41,6 +41,18 @@ const RUST_CONTAINER_WRITE_METHODS = new Set(['push', 'insert', 'append', 'exten
 const RUST_FUNCTION_RETURN_TYPES: Record<string, string> = {
   'std::io::stdin': 'std::io::Stdin',
   'tokio::io::stdin': 'tokio::io::Stdin',
+  'ureq::builder': 'ureq::AgentBuilder',
+  'ureq::agent': 'ureq::Agent',
+  'reqwest::Client::builder': 'reqwest::ClientBuilder',
+  'reqwest::blocking::Client::builder': 'reqwest::blocking::ClientBuilder',
+  'awc::Client::builder': 'awc::ClientBuilder',
+}
+
+const RUST_BUILDER_BUILD_RETURN_TYPES: Record<string, string> = {
+  'ureq.AgentBuilder': 'ureq::Agent',
+  'reqwest.ClientBuilder': 'reqwest::Client',
+  'reqwest.blocking.ClientBuilder': 'reqwest::blocking::Client',
+  'awc.ClientBuilder': 'awc::Client',
 }
 
 const RUST_CALLBACK_METHODS = new Set([
@@ -137,6 +149,10 @@ function inferRustMethodReturnType(receiverType: string, methodName: string): st
   const cleaned = String(receiverType).replace(/^&(?:mut )?/, '')
   const dotted = cleaned.replace(/::/g, '.')
   if (!dotted) return ''
+  if (methodName === 'build') {
+    const builtType = RUST_BUILDER_BUILD_RETURN_TYPES[dotted]
+    if (builtType) return builtType
+  }
   if (RUST_SELF_RETURNING_METHODS.has(methodName)) return cleaned
   const segments = dotted.split('.')
   if (dotted.endsWith('.OpenOptions') && methodName === 'open') {

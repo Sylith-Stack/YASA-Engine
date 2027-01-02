@@ -1049,6 +1049,8 @@ class RustAnalyzer extends Analyzer {
     state: any,
     resolvedPath: string
   ): string {
+    const knownReturnType = RUST_FUNCTION_RETURN_TYPES[resolvedPath]
+    if (knownReturnType) return knownReturnType
     const pathType = inferRustPathCallResultType(resolvedPath)
     const separator = resolvedPath.includes('::') ? '::' : '.'
     const parts = resolvedPath.split(separator).filter(Boolean)
@@ -1062,8 +1064,6 @@ class RustAnalyzer extends Analyzer {
       }
       return pathType
     }
-    const knownReturnType = RUST_FUNCTION_RETURN_TYPES[resolvedPath]
-    if (knownReturnType) return knownReturnType
     if (parts.length === 1) {
       const typeScope = this.resolveRustTypeScopeByName(parts[0], sourcefile)
       if (typeScope?.rustClassDef?._meta?.isTupleStruct) return typeScope.sid || parts[0]
@@ -1136,25 +1136,21 @@ class RustAnalyzer extends Analyzer {
     if (node.type === 'CallExpression') {
       const direct = this.inferRustCallResultType(undefined, node, sourcefile, undefined)
       if (direct) return direct
+      // `?` / try desugaring wraps the real call in an internal helper call.
+      // Descend only into that wrapped call; never guess a variable's type from
+      // arbitrary nested call arguments (e.g. `ureq::builder().timeout(Duration::from_secs(2))`
+      // must not infer the receiver as `std::time::Duration`).
+      if (node.callee?.type === 'Identifier' && node.callee.name === '__rust_try') {
+        const inner = node.arguments?.[0]
+        return inner ? this.inferRustTypeFromAst(inner, sourcefile, depth + 1) : ''
+      }
+      return ''
     }
     if (node.varType) {
       const declared = this.extractRustTypePath(node.varType, sourcefile)
       if (declared) return declared
     }
-    const keys = [
-      'init',
-      'object',
-      'arguments',
-      'expression',
-      'expressions',
-      'body',
-      'consequent',
-      'alternative',
-      'cases',
-      'left',
-      'right',
-      'callee',
-    ]
+    const keys = ['init', 'expression', 'expressions', 'body', 'consequent', 'alternative', 'cases']
     for (const key of keys) {
       const child = node[key]
       if (!child) continue
