@@ -1095,6 +1095,11 @@ class RustAnalyzer extends Analyzer {
     if (expression.type === 'CallExpression') {
       return this.inferRustCallResultType(scope, expression, sourcefile, state)
     }
+    if (expression.type === 'ObjectExpression') {
+      const meta = expression._meta || {}
+      const typeName = String(meta.typeName || expression.id?.name || '')
+      if (typeName) return this.resolveRustImportPath(undefined, typeName, sourcefile)
+    }
     if (expression.type === 'DereferenceExpression' || expression.type === 'ReferenceExpression') {
       return this.inferRustExpressionType(scope, expression.argument || expression.expression, sourcefile, state)
     }
