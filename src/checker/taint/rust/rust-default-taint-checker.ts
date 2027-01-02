@@ -8,6 +8,7 @@ const { mergeAToB } = require('../../../util/common-util')
 const FileUtil = require('../../../util/file-util')
 const { handleException } = require('../../../engine/analyzer/common/exception-handler')
 const logger = require('../../../util/logger')(__filename)
+const entryPointConfig = require('../../../engine/analyzer/common/entrypoint/current-entrypoint')
 
 const TAINT_TAG_NAME = 'RUST_INPUT'
 
@@ -75,7 +76,7 @@ function getRustCallName(node: any): string {
 }
 
 /**
- * 判断规则是否匹配 Rust 调用
+ * 判断 rule.calleeType 是否匹配 Rust 调用名
  * @param rule - 规则项
  * @param callName - 点分调用名
  * @returns {boolean} 是否匹配
@@ -87,14 +88,30 @@ function matchRustCalleeType(rule: any, callName: string): boolean {
 }
 
 /**
+ * 判断规则的 scopeFile 是否匹配调用节点文件
+ * @param rule - 规则项
+ * @param node - AST 节点
+ * @returns {boolean} 是否匹配
+ */
+function matchRustScopeFile(rule: any, node: any): boolean {
+  if (!rule.scopeFile || rule.scopeFile === 'all') return true
+  const file = String(node?.loc?.sourcefile || '').replace(/\\/g, '/')
+  const scopeFile = String(rule.scopeFile).replace(/\\/g, '/').replace(/^\/+/, '')
+  if (!file || !scopeFile) return false
+  return file === scopeFile || file.endsWith(`/${scopeFile}`) || file.endsWith(scopeFile)
+}
+
+/**
  * 判断规则是否匹配 Rust 调用
  * @param rule - 规则项
  * @param callName - 点分调用名
+ * @param node - CallExpression 节点
  * @returns {boolean} 是否匹配
  */
-function matchRustRule(rule: any, callName: string): boolean {
+function matchRustRule(rule: any, callName: string, node?: any): boolean {
   if (!rule || !callName) return false
   if (typeof rule.fsig !== 'string' || !rule.fsig) return false
+  if (!matchRustScopeFile(rule, node)) return false
   if (rule.fsig === '*' && (!rule.calleeType || rule.calleeType === '*')) return true
   const expected = rule.fsig.replace(/::/g, '.')
   const callLast = callName.split('.').pop()
@@ -171,10 +188,53 @@ class RustDefaultTaintChecker extends TaintChecker {
     const isMacro = node?._meta?.isMacro === true
     for (const rule of rules) {
       if (isMacro && rule.includeMacro !== true) continue
-      if (matchRustRule(rule, callName)) {
+      if (matchRustRule(rule, callName, node)) {
         IntroduceTaint.markTaintSource(ret, { path: node, kind: TAINT_TAG_NAME, replaceInheritedSource: true })
         break
       }
+    }
+  }
+
+  /**
+   * 判断标识符 source 规则的上下文范围是否匹配
+   * @param rule - TaintSource 规则
+   * @param node - Identifier 节点
+   * @param entrypoint - 当前入口点
+   * @returns {boolean} 是否匹配
+   */
+  private matchRustSourceContext(rule: any, node: any, entrypoint: any): boolean {
+    if (!matchRustScopeFile(rule, node)) return false
+    if (!rule.scopeFunc || rule.scopeFunc === 'all') return true
+    const entryName = String(entrypoint?.functionName || '')
+    if (entryName !== rule.scopeFunc && !entryName.endsWith(`::${rule.scopeFunc}`)) return false
+    const epFclos = entrypoint?.entryPointSymVal
+    const epNode = epFclos?.ast?.fdef || epFclos?.ast?.node
+    const startLine = epNode?.loc?.start?.line
+    const endLine = epNode?.loc?.end?.line
+    const line = node?.loc?.start?.line
+    if (typeof startLine === 'number' && typeof endLine === 'number' && typeof line === 'number') {
+      return line >= startLine && line <= endLine
+    }
+    return true
+  }
+
+  /**
+   * 标识符阶段：按 TaintSource 规则将参数/变量标记为 source
+   * @param analyzer - 分析器
+   * @param scope - 作用域
+   * @param node - Identifier 节点
+   * @param state - 状态
+   * @param info - 附加信息
+   */
+  triggerAtIdentifier(analyzer: any, scope: any, node: any, state: any, info: any): void {
+    const res = info?.res
+    const rules = this.checkerRuleConfigContent?.sources?.TaintSource
+    if (!res || !node?.name || !Array.isArray(rules)) return
+    const entrypoint = entryPointConfig.getCurrentEntryPoint?.()
+    for (const rule of rules) {
+      if (rule?.path !== node.name) continue
+      if (!this.matchRustSourceContext(rule, node, entrypoint)) continue
+      IntroduceTaint.markTaintSource(res, { path: node, kind: rule.kind || TAINT_TAG_NAME })
     }
   }
 
@@ -194,7 +254,9 @@ class RustDefaultTaintChecker extends TaintChecker {
     const fclos = info?.fclos
     const callInfo = info?.callInfo
     const isMacro = node?._meta?.isMacro === true
-    const rule = rules.find((item: any) => matchRustRule(item, callName) && !(isMacro && item.includeMacro !== true))
+    const rule = rules.find(
+      (item: any) => matchRustRule(item, callName, node) && !(isMacro && item.includeMacro !== true)
+    )
     if (!rule) return
     addMatchedSinkCount(1)
 

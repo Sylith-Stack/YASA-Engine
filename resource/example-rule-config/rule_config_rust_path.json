@@ -517,6 +517,20 @@
           ],
           "attribute": "RustPathTraversal",
           "fsig": "tokio.fs.write"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustPathTraversal",
+          "fsig": "std.fs.OpenOptions.open"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustPathTraversal",
+          "fsig": "tokio.fs.OpenOptions.open"
         }
       ]
     },
