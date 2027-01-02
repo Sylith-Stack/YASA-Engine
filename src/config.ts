@@ -112,6 +112,7 @@ export interface IConfig {
   checkerPackIds?: string[]
   entryPointAndSourceAtSameTime?: boolean
   entryPointMode?: string
+  rustIncludeLibPublicEntrypoints?: boolean
   cgAlgo: string
   taintTraceOutputStrategy?: string
 
@@ -201,6 +202,7 @@ const configObject: IConfig = {
   checkerPackIds: [],
   entryPointAndSourceAtSameTime: true,
   entryPointMode: 'BOTH', // BOTH or ONLY_CUSTOM or SELF_COLLECT
+  rustIncludeLibPublicEntrypoints: false,
 
   // Taint trace output strategy: 'full' | 'callstack-only' (legacy alias: 'folded')
   taintTraceOutputStrategy: 'callstack-only',

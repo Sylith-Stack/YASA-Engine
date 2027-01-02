@@ -365,6 +365,10 @@ async function initAnalyzer(dir: any, args: any[] = [], printf?: any) {
       }
       yasaLog(`EntrypointMode set: ${mode}`, 'init')
     })
+    .option('--rustIncludeLibPublicEntrypoints', '采集 Rust lib 公开函数入口点（最多 50 个）', () => {
+      Config.rustIncludeLibPublicEntrypoints = true
+      yasaLog('Rust lib public entrypoints enabled (budget 50)', 'init')
+    })
     .option('--checkerIds <list>', '指定检查器id列表（逗号分隔）', (list: any) => {
       const checkerIds = list.split(',')
       Config.checkerIds = _.assign(Config.checkerIds, checkerIds)

@@ -17,6 +17,8 @@ const { handleException } = require('../../common/exception-handler')
 const EntryPoint = require('../../common/entrypoint/entrypoint')
 const { SymbolValue } = require('../../common/value/symbolic')
 
+const RUST_LIB_PUBLIC_ENTRYPOINT_BUDGET = 50
+
 const RUST_SELF_RETURNING_METHODS = new Set([
   'read',
   'write',
@@ -89,6 +91,8 @@ class RustAnalyzer extends Analyzer {
 
   private rustImportPaths = new Map<string, Map<string, string>>()
 
+  private rustLibPublicEntryCount = 0
+
   private rustAstParseManager: Record<string, any> = {}
 
   private rustProjectMeta: RustProjectMeta = {
@@ -120,6 +124,7 @@ class RustAnalyzer extends Analyzer {
    * @param dir - 项目目录
    */
   async preProcess(dir: any) {
+    this.rustLibPublicEntryCount = 0
     await this.scanModules(dir)
   }
 
@@ -129,6 +134,7 @@ class RustAnalyzer extends Analyzer {
    * @param fileName - 文件路径
    */
   preProcess4SingleFile(source: any, fileName: any) {
+    this.rustLibPublicEntryCount = 0
     this.fileList = [fileName]
     this.sourceCodeCache.set(fileName, source.split(/\n/))
     const parsed = Parser.parseSingleFile(fileName, { ...this.options, sourcefile: fileName }, this.sourceCodeCache)
@@ -1299,6 +1305,7 @@ class RustAnalyzer extends Analyzer {
    * @returns {void}
    */
   private collectRuleConfigEntryPoints(): void {
+    if (Config.entryPointMode === 'SELF_COLLECT') return
     let rules: any[] = []
     try {
       rules = BasicRuleHandler.getRules() || []
@@ -1330,16 +1337,31 @@ class RustAnalyzer extends Analyzer {
   }
 
   /**
-   * 判断函数节点是否为入口点（仅 main）
+   * 判断是否满足 Rust lib 公开函数 opt-in 采集条件
    * @param node - FunctionDefinition 节点
-   * @returns {{ name: string, isMain: boolean } | null} 入口点信息
+   * @returns {boolean} 是否作为 lib 公开入口点
    */
-  private getEntryPointInfo(node: any): { name: string; isMain: boolean } | null {
+  private isRustLibPublicEntryPoint(node: any): boolean {
+    if (Config.rustIncludeLibPublicEntrypoints !== true) return false
+    const visibility = String(node?._meta?.visibility || '')
+    return visibility.startsWith('pub')
+  }
+
+  /**
+   * 判断函数节点是否为默认入口点候选（main/async-main/FFI/opt-in lib public）
+   * @param node - FunctionDefinition 节点
+   * @returns {{ name: string; attribute: string } | null} 入口点信息
+   */
+  private getEntryPointInfo(node: any): { name: string; attribute: string } | null {
     const meta = node?._meta || {}
     if (node?.type !== 'FunctionDefinition' || meta.isTest) return null
     const name = node.id?.name
     if (!name) return null
-    return name === 'main' ? { name, isMain: true } : null
+    if (name === 'main') return { name, attribute: meta.isAsyncMain ? 'RustAsyncMain' : 'RustMain' }
+    if (meta.isAsyncMain) return { name, attribute: 'RustAsyncMain' }
+    if (meta.noMangle || meta.exportName) return { name, attribute: 'RustFFI' }
+    if (this.isRustLibPublicEntryPoint(node)) return { name, attribute: 'RustLibPublic' }
+    return null
   }
 
   /**
@@ -1348,9 +1370,10 @@ class RustAnalyzer extends Analyzer {
    * @param node - FunctionDefinition 节点
    * @param modClos - 模块闭包
    * @param entryName - 入口函数名
+   * @param attribute - 入口点类型标记
    * @returns {any} EntryPoint 对象
    */
-  private buildEntryPoint(filename: string, node: any, modClos: any, entryName: string): any {
+  private buildEntryPoint(filename: string, node: any, modClos: any, entryName: string, attribute = 'RustMain'): any {
     const fclos = modClos.value?.[entryName] || modClos.members?.get?.(entryName)
     if (!fclos || fclos.vtype !== 'fclos') return null
     const ep = new EntryPoint(constValue.ENGIN_START_FUNCALL)
@@ -1361,7 +1384,7 @@ class RustAnalyzer extends Analyzer {
         ? filename.substring(Config.maindirPrefix.length)
         : filename
     ep.functionName = entryName
-    ep.attribute = 'RustMain'
+    ep.attribute = attribute
     ep.funcLocStart = node.loc?.start?.line
     ep.funcLocEnd = node.loc?.end?.line
     return ep
@@ -1375,13 +1398,18 @@ class RustAnalyzer extends Analyzer {
    * @returns {void}
    */
   private collectEntryPointsForModule(filename: string, ast: any, modClos: any): void {
-    if (!ast || !modClos) return
+    if (!ast || !modClos || Config.entryPointMode === 'ONLY_CUSTOM') return
     const body = Array.isArray(ast.body) ? ast.body : []
     for (const node of body) {
       const info = this.getEntryPointInfo(node)
       if (!info) continue
-      const ep = this.buildEntryPoint(filename, node, modClos, info.name)
-      if (ep) this.entryPoints.push(ep)
+      if (info.attribute === 'RustLibPublic' && this.rustLibPublicEntryCount >= RUST_LIB_PUBLIC_ENTRYPOINT_BUDGET) {
+        continue
+      }
+      const ep = this.buildEntryPoint(filename, node, modClos, info.name, info.attribute)
+      if (!ep) continue
+      if (info.attribute === 'RustLibPublic') this.rustLibPublicEntryCount++
+      this.entryPoints.push(ep)
     }
   }
 

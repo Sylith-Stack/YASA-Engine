@@ -1,0 +1,4 @@
+[package]
+name = "entrypoints-lib-fixture"
+version = "0.1.0"
+edition = "2021"
