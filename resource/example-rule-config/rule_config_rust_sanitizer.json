@@ -1,0 +1,82 @@
+[
+  {
+    "checkerIds": [
+      "taint_flow_rust_input"
+    ],
+    "sources": {
+      "FuncCallReturnValueTaintSource": [
+        {
+          "fsig": "std.env.args",
+          "values": [
+            "0"
+          ],
+          "scopeFile": "all",
+          "scopeFunc": "all"
+        },
+        {
+          "fsig": "std.env.args_os",
+          "values": [
+            "0"
+          ],
+          "scopeFile": "all",
+          "scopeFunc": "all"
+        },
+        {
+          "fsig": "std.env.var",
+          "values": [
+            "0"
+          ],
+          "scopeFile": "all",
+          "scopeFunc": "all"
+        },
+        {
+          "fsig": "std.env.var_os",
+          "values": [
+            "0"
+          ],
+          "scopeFile": "all",
+          "scopeFunc": "all"
+        },
+        {
+          "fsig": "std.env.vars",
+          "values": [
+            "0"
+          ],
+          "scopeFile": "all",
+          "scopeFunc": "all"
+        }
+      ]
+    },
+    "sinks": {
+      "FuncCallTaintSink": [
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustCommandInjection",
+          "fsig": "std.process.Command.new"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustCommandInjection",
+          "fsig": "std.process.Command.arg",
+          "sanitizerIds": [
+            "rust_shell_escape"
+          ]
+        }
+      ]
+    },
+    "sanitizers": {
+      "FuncCallSanitizer": [
+        {
+          "id": "rust_shell_escape",
+          "fsig": "sanitize_shell",
+          "sanitizerType": "RustCommandInjection",
+          "sanitizerScenario": "SANITIZER.FILTER_BY_FUNCTIONCALL"
+        }
+      ]
+    }
+  }
+]

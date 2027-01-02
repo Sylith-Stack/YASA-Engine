@@ -12,6 +12,13 @@ const entryPointConfig = require('../../../engine/analyzer/common/entrypoint/cur
 
 const TAINT_TAG_NAME = 'RUST_INPUT'
 
+const RUST_SANITIZER_SCENARIO = {
+  FILTER: 'SANITIZER.FILTER_BY_FUNCTIONCALL',
+  VALIDATE: 'SANITIZER.VALIDATE_BY_FUNCTIONCALL',
+  CALLSTACK: 'SANITIZER.CALLSTACK_HAS_FUNCTIONCALL',
+  DEFAULT: 'SANITIZER.DEFAULT',
+}
+
 /**
  * 将 Rust CallExpression 的 _meta 路径归一化为点分形式
  * @param expression - AST 表达式
@@ -138,6 +145,24 @@ function matchRustRule(rule: any, callName: string, node?: any, state?: any): bo
 }
 
 /**
+ * 推断 Rust sanitizer 场景
+ * @param item - sanitizer 配置项
+ * @returns {string} sanitizer 场景
+ */
+function inferRustSanitizerScenario(item: any): string {
+  const scenario = String(item?.sanitizerScenario || '')
+  if (scenario.includes('FILTER_BY_FUNCTIONCALL')) return RUST_SANITIZER_SCENARIO.FILTER
+  if (scenario.includes('VALIDATE_BY_FUNCTIONCALL')) return RUST_SANITIZER_SCENARIO.VALIDATE
+  if (scenario.includes('CALLSTACK_HAS_FUNCTIONCALL')) return RUST_SANITIZER_SCENARIO.CALLSTACK
+  let to: string[] = []
+  if (Array.isArray(item?.to)) to = item.to
+  else if (item?.to) to = [item.to]
+  if (to.includes('R')) return RUST_SANITIZER_SCENARIO.FILTER
+  if (to.some((value: string) => /^P\d*$/.test(value))) return RUST_SANITIZER_SCENARIO.VALIDATE
+  return RUST_SANITIZER_SCENARIO.DEFAULT
+}
+
+/**
  * 读取 Rust 默认规则配置
  * @returns {any[]} 规则配置数组
  */
@@ -157,6 +182,8 @@ function loadRustDefaultRule(): any[] {
  * 最小链路：std::env::args/var 等 source → format!/方法链传播 → std::process::Command 构造/arg sink
  */
 class RustDefaultTaintChecker extends TaintChecker {
+  private rustSanitizers: any[] = []
+
   /**
    * 构造 Rust 默认污点 checker 并加载默认规则
    * @param resultManager - 结果管理器
@@ -181,11 +208,38 @@ class RustDefaultTaintChecker extends TaintChecker {
   }
 
   /**
+   * 读取 ruleConfig 中的 Rust sanitizer 配置并归一化
+   * @returns {void}
+   */
+  private loadRustSanitizers(): void {
+    const raw = this.checkerRuleConfigContent?.sanitizers
+    const items: any[] = []
+    if (Array.isArray(raw)) {
+      items.push(...raw)
+    } else if (raw && typeof raw === 'object') {
+      for (const [type, list] of Object.entries(raw)) {
+        if (!Array.isArray(list)) continue
+        for (const item of list as any[]) {
+          items.push({ ...item, sanitizerType: item.sanitizerType || type })
+        }
+      }
+    }
+    this.rustSanitizers = items
+      .filter((item: any) => item && item.fsig)
+      .map((item: any) => ({
+        ...item,
+        id: item.id || item.fsig,
+        sanitizerScenario: inferRustSanitizerScenario(item),
+      }))
+  }
+
+  /**
    * 分析开始：注册 source tag
    */
   triggerAtStartOfAnalyze(): void {
     this.addSourceTagForSourceScope(TAINT_TAG_NAME, this.sourceScope.value)
     this.addSourceTagForcheckerRuleConfigContent(TAINT_TAG_NAME, this.checkerRuleConfigContent)
+    this.loadRustSanitizers()
   }
 
   /**
@@ -208,6 +262,38 @@ class RustDefaultTaintChecker extends TaintChecker {
       if (matchRustRule(rule, callName, node, state)) {
         IntroduceTaint.markTaintSource(ret, { path: node, kind: TAINT_TAG_NAME, replaceInheritedSource: true })
         break
+      }
+    }
+    this.applyRustSanitizers(analyzer, scope, node, state, info, callName)
+  }
+
+  /**
+   * 对已匹配的 Rust sanitizer 规则附加 sanitizer tag
+   * @param analyzer - 分析器
+   * @param scope - 作用域
+   * @param node - CallExpression 节点
+   * @param state - 分析状态
+   * @param info - 附加信息
+   * @param callName - 点分调用名
+   * @returns {void}
+   */
+  private applyRustSanitizers(analyzer: any, scope: any, node: any, state: any, info: any, callName: string): void {
+    if (this.rustSanitizers.length === 0 || !callName) return
+    const ret = info?.ret
+    const fclos = info?.fclos
+    const callInfo = info?.callInfo
+    const callstack = state?.callstack
+    for (const sanitizer of this.rustSanitizers) {
+      if (!matchRustRule(sanitizer, callName, node, state)) continue
+      if (sanitizer.sanitizerScenario === RUST_SANITIZER_SCENARIO.FILTER) {
+        if (ret) SanitizerChecker.addSanitizerInSymbolValue(sanitizer, node, ret, callstack)
+      } else if (sanitizer.sanitizerScenario === RUST_SANITIZER_SCENARIO.VALIDATE) {
+        const args = BasicRuleHandler.prepareArgs(callInfo, fclos, sanitizer)
+        for (const arg of args || []) {
+          if (arg) SanitizerChecker.addSanitizerInSymbolValue(sanitizer, node, arg, callstack)
+        }
+      } else if (sanitizer.sanitizerScenario === RUST_SANITIZER_SCENARIO.CALLSTACK) {
+        SanitizerChecker.addSanitizerInCallStack(sanitizer, node, callstack)
       }
     }
   }
@@ -289,6 +375,14 @@ class RustDefaultTaintChecker extends TaintChecker {
       sanitizers
     )
     if (!matches) return
+    const ruleSanitizerIds = new Set(Array.isArray(rule.sanitizerIds) ? rule.sanitizerIds : [])
+    const directSanitized =
+      ruleSanitizerIds.size > 0 &&
+      (args || []).some((arg: any) => {
+        const tags = arg?.taint?.getSanitizerTags?.() || []
+        return tags.some((tag: any) => tag?.id && ruleSanitizerIds.has(tag.id))
+      })
+    if (directSanitized) return
     for (const matched of matches) {
       const { nd, matchedSanitizerTags } = matched
       let ruleName = rule.fsig
@@ -310,6 +404,7 @@ class RustDefaultTaintChecker extends TaintChecker {
       )
       if (!TaintOutputStrategy.isNewFinding(this.resultManager, finding)) continue
       this.resultManager.newFinding(finding, TaintOutputStrategy.outputStrategyId)
+      break
     }
     logger.trace(`[rust-checker] matched sink ${callName} args=${args.length}`)
   }
