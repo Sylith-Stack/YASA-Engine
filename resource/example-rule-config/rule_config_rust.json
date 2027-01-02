@@ -428,6 +428,362 @@
         },
         {
           "args": [
+            "1"
+          ],
+          "attribute": "RustSSRF",
+          "fsig": "request",
+          "calleeType": "reqwest::Client"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustSSRF",
+          "fsig": "get",
+          "calleeType": "reqwest::blocking::Client"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustSSRF",
+          "fsig": "post",
+          "calleeType": "reqwest::blocking::Client"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustSSRF",
+          "fsig": "put",
+          "calleeType": "reqwest::blocking::Client"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustSSRF",
+          "fsig": "delete",
+          "calleeType": "reqwest::blocking::Client"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustSSRF",
+          "fsig": "patch",
+          "calleeType": "reqwest::blocking::Client"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustSSRF",
+          "fsig": "head",
+          "calleeType": "reqwest::blocking::Client"
+        },
+        {
+          "args": [
+            "1"
+          ],
+          "attribute": "RustSSRF",
+          "fsig": "request",
+          "calleeType": "reqwest::blocking::Client"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustSSRF",
+          "fsig": "get",
+          "calleeType": "ureq::Agent"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustSSRF",
+          "fsig": "post",
+          "calleeType": "ureq::Agent"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustSSRF",
+          "fsig": "put",
+          "calleeType": "ureq::Agent"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustSSRF",
+          "fsig": "delete",
+          "calleeType": "ureq::Agent"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustSSRF",
+          "fsig": "patch",
+          "calleeType": "ureq::Agent"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustSSRF",
+          "fsig": "head",
+          "calleeType": "ureq::Agent"
+        },
+        {
+          "args": [
+            "1"
+          ],
+          "attribute": "RustSSRF",
+          "fsig": "request",
+          "calleeType": "ureq::Agent"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustSSRF",
+          "fsig": "get",
+          "calleeType": "awc::Client"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustSSRF",
+          "fsig": "post",
+          "calleeType": "awc::Client"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustSSRF",
+          "fsig": "put",
+          "calleeType": "awc::Client"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustSSRF",
+          "fsig": "delete",
+          "calleeType": "awc::Client"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustSSRF",
+          "fsig": "patch",
+          "calleeType": "awc::Client"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustSSRF",
+          "fsig": "head",
+          "calleeType": "awc::Client"
+        },
+        {
+          "args": [
+            "1"
+          ],
+          "attribute": "RustSSRF",
+          "fsig": "request",
+          "calleeType": "awc::Client"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustSSRF",
+          "fsig": "get",
+          "calleeType": "surf::Client"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustSSRF",
+          "fsig": "post",
+          "calleeType": "surf::Client"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustSSRF",
+          "fsig": "put",
+          "calleeType": "surf::Client"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustSSRF",
+          "fsig": "delete",
+          "calleeType": "surf::Client"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustSSRF",
+          "fsig": "patch",
+          "calleeType": "surf::Client"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustSSRF",
+          "fsig": "head",
+          "calleeType": "surf::Client"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustSSRF",
+          "fsig": "get",
+          "calleeType": "isahc::HttpClient"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustSSRF",
+          "fsig": "post",
+          "calleeType": "isahc::HttpClient"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustSSRF",
+          "fsig": "put",
+          "calleeType": "isahc::HttpClient"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustSSRF",
+          "fsig": "delete",
+          "calleeType": "isahc::HttpClient"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustSSRF",
+          "fsig": "patch",
+          "calleeType": "isahc::HttpClient"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustSSRF",
+          "fsig": "head",
+          "calleeType": "isahc::HttpClient"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustSSRF",
+          "fsig": "attohttpc.get"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustSSRF",
+          "fsig": "attohttpc.post"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustSSRF",
+          "fsig": "attohttpc.put"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustSSRF",
+          "fsig": "attohttpc.delete"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustSSRF",
+          "fsig": "attohttpc.patch"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustSSRF",
+          "fsig": "attohttpc.head"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustSSRF",
+          "fsig": "minreq.get"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustSSRF",
+          "fsig": "minreq.post"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustSSRF",
+          "fsig": "minreq.put"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustSSRF",
+          "fsig": "minreq.delete"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustSSRF",
+          "fsig": "minreq.patch"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustSSRF",
+          "fsig": "minreq.head"
+        },
+        {
+          "args": [
             "0"
           ],
           "attribute": "RustDeserialization",
