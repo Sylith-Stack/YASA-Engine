@@ -15,6 +15,7 @@ const constValue = require('../../../../util/constant')
 const EntryPointConfig = require('../../common/entrypoint/current-entrypoint')
 const { handleException } = require('../../common/exception-handler')
 const EntryPoint = require('../../common/entrypoint/entrypoint')
+const { SymbolValue } = require('../../common/value/symbolic')
 
 const {
   valueUtil: {
@@ -73,6 +74,8 @@ class RustAnalyzer extends Analyzer {
   private traitScopes = new Map<string, any>()
 
   private traitImpls = new Map<string, Map<string, Map<string, any>>>()
+
+  private rustImportPaths = new Map<string, Map<string, string>>()
 
   private rustAstParseManager: Record<string, any> = {}
 
@@ -679,9 +682,12 @@ class RustAnalyzer extends Analyzer {
     if (!from || !importedName) {
       return new UndefinedValue()
     }
+    const localName = node?.local?.name || importedName
+    const importPath = `${from}::${importedName}`
+    this.recordRustImportPath(node?.loc?.sourcefile, localName, importPath)
     const targetScope = this.resolveRustModuleScope(from, node)
     if (!targetScope) {
-      return new UndefinedValue()
+      return this.createRustImportPlaceholder(importedName, importPath)
     }
     if (importedName === '*') {
       return targetScope
@@ -689,7 +695,142 @@ class RustAnalyzer extends Analyzer {
     const imported =
       targetScope.value?.[importedName] ||
       (targetScope.members?.get ? targetScope.members.get(importedName) : undefined)
-    return imported || new UndefinedValue()
+    if (imported) return imported
+    return this.createRustImportPlaceholder(importedName, importPath)
+  }
+
+  /**
+   * 记录文件级 import 别名 -> 规范路径
+   * @param sourcefile - 源文件路径
+   * @param localName - 本地别名
+   * @param importPath - 规范导入路径
+   * @returns {void}
+   */
+  private recordRustImportPath(sourcefile: string | undefined, localName: string, importPath: string): void {
+    if (!sourcefile || !localName || !importPath) return
+    let map = this.rustImportPaths.get(sourcefile)
+    if (!map) {
+      map = new Map()
+      this.rustImportPaths.set(sourcefile, map)
+    }
+    map.set(localName, importPath)
+  }
+
+  /**
+   * 构造未解析外部导入的路径占位值
+   * @param localName - 本地标识符名
+   * @param importPath - 规范导入路径
+   * @returns {any} SymbolValue 占位
+   */
+  private createRustImportPlaceholder(localName: string, importPath: string): any {
+    const value = new SymbolValue('', { sid: localName })
+    value.rustPath = importPath
+    value.rustImportPath = importPath
+    return value
+  }
+
+  /**
+   * 解析 Rust 导入别名为完整路径
+   * @param scope - 当前作用域
+   * @param rustPath - 原始点分/双冒号路径
+   * @param sourcefile - 源码文件路径（用于文件级 import 映射）
+   * @returns {string} 解析后的路径（无法解析时返回原路径）
+   */
+  private resolveRustImportPath(scope: any, rustPath: string, sourcefile?: string): string {
+    if (!rustPath) return rustPath
+    const separator = rustPath.includes('::') ? '::' : '.'
+    const parts = rustPath.split(separator)
+    const first = parts[0]
+    const fileImports = sourcefile ? this.rustImportPaths.get(sourcefile) : undefined
+    const mapped = fileImports?.get(first)
+    if (mapped) {
+      const rest = parts.slice(1)
+      return rest.length > 0 ? `${mapped}${separator}${rest.join(separator)}` : mapped
+    }
+    let current = scope
+    while (current) {
+      const binding = current.value?.[first]
+      const importPath = binding?.rustImportPath || binding?.rustPath
+      if (typeof importPath === 'string' && importPath) {
+        const rest = parts.slice(1)
+        return rest.length > 0 ? `${importPath}${separator}${rest.join(separator)}` : importPath
+      }
+      if (!current.parent || current.parent === current) break
+      current = current.parent
+    }
+    return rustPath
+  }
+
+  /**
+   * 解析方法调用 receiver 的类型路径
+   * @param expression - receiver 表达式
+   * @param sourcefile - 源码文件路径
+   * @returns {string} receiver 类型路径
+   */
+  private resolveRustMemberReceiver(expression: any, sourcefile?: string): string {
+    const meta = expression._meta || {}
+    if (typeof meta.rustPath === 'string' && meta.rustPath) {
+      return this.resolveRustImportPath(undefined, meta.rustPath, sourcefile)
+    }
+    const objectPath = this.resolveRustReceiverPath(expression.object, sourcefile)
+    const prop = expression.property?.name
+    return objectPath && prop ? `${objectPath}::${prop}` : objectPath
+  }
+
+  /**
+   * 解析方法调用 receiver 的类型路径
+   * @param expression - receiver 表达式
+   * @param sourcefile - 源码文件路径
+   * @returns {string} receiver 类型路径
+   */
+  private resolveRustReceiverPath(expression: any, sourcefile?: string): string {
+    if (!expression || typeof expression !== 'object') return ''
+    if (expression.type === 'Identifier') {
+      const fileImports = sourcefile ? this.rustImportPaths.get(sourcefile) : undefined
+      return fileImports?.get(expression.name) || ''
+    }
+    if (expression.type === 'MemberAccess') {
+      return this.resolveRustMemberReceiver(expression, sourcefile)
+    }
+    if (expression.type !== 'CallExpression') return ''
+    const meta = expression._meta || {}
+    if (typeof meta.rustPath === 'string' && meta.rustPath) {
+      const full = this.resolveRustImportPath(undefined, meta.rustPath, sourcefile)
+      const parts = full.split('::')
+      return parts.length > 1 ? parts.slice(0, -1).join('::') : full
+    }
+    if (meta.isMethodCall && meta.rustMethod) {
+      return this.resolveRustReceiverPath(expression.callee?.object, sourcefile)
+    }
+    return ''
+  }
+
+  /**
+   * 处理函数调用前规范化导入路径，供 checker 匹配 canonical sink/source 路径
+   * @param scope - 当前作用域
+   * @param node - CallExpression 节点
+   * @param state - 分析状态
+   * @returns {any} 调用结果
+   */
+  processCallExpression(scope: any, node: any, state: any): any {
+    const meta = node?._meta || {}
+    const sourcefile = node?.loc?.sourcefile
+    if (typeof meta.rustPath === 'string' && meta.rustPath) {
+      const moduleScope = sourcefile ? this.moduleScopes.get(sourcefile) : undefined
+      const lookupScope = moduleScope || scope
+      const resolved = this.resolveRustImportPath(lookupScope, meta.rustPath, sourcefile)
+      if (resolved !== meta.rustPath) {
+        meta.originalRustPath = meta.rustPath
+        meta.rustPath = resolved
+      }
+    } else if (meta.isMethodCall && meta.rustMethod) {
+      const receiverType = this.resolveRustReceiverPath(node?.callee?.object, sourcefile)
+      if (receiverType) {
+        meta.originalRustPath = `${receiverType}::${meta.rustMethod}`
+        meta.rustPath = `${receiverType}::${meta.rustMethod}`
+      }
+    }
+    return super.processCallExpression(scope, node, state)
   }
 
   /**
@@ -828,6 +969,7 @@ function getRustAnalyzerInternals(analyzer: any): {
   typeScopes: Map<string, any>
   traitScopes: Map<string, any>
   traitImpls: Map<string, Map<string, Map<string, any>>>
+  rustImportPaths: Map<string, Map<string, string>>
   rustProjectMeta: RustProjectMeta
   rustAstParseManager: Record<string, any>
 } {
@@ -838,6 +980,7 @@ function getRustAnalyzerInternals(analyzer: any): {
     typeScopes: analyzer.typeScopes,
     traitScopes: analyzer.traitScopes,
     traitImpls: analyzer.traitImpls,
+    rustImportPaths: analyzer.rustImportPaths,
     rustProjectMeta: analyzer.rustProjectMeta,
     rustAstParseManager: analyzer.rustAstParseManager,
   }
