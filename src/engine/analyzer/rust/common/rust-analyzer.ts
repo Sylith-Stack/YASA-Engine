@@ -1130,6 +1130,90 @@ class RustAnalyzer extends Analyzer {
   }
 
   /**
+   * 按简单类型名解析对应的类型作用域
+   * @param name - 类型名
+   * @param sourcefile - 源码文件路径
+   * @returns {any} 类型类作用域
+   */
+  private resolveRustTypeScopeByName(name: string, sourcefile?: string): any {
+    if (!name) return undefined
+    const direct = this.typeScopes.get(name)
+    if (direct) return direct
+    const moduleScope = sourcefile ? this.moduleScopes.get(sourcefile) : undefined
+    const moduleType = moduleScope?.value?.[name]
+    if (moduleType?.vtype === 'class') return moduleType
+    const imported = sourcefile ? this.rustImportPaths.get(sourcefile)?.get(name) : undefined
+    if (imported) return this.typeScopes.get(imported) || this.typeScopes.get(imported.split('::').pop() || '')
+    return undefined
+  }
+
+  /**
+   * 按 receiver 类型查找类型作用域
+   * @param receiverType - receiver 类型路径
+   * @returns {any} 类型类作用域
+   */
+  private resolveRustTypeScopeForReceiver(receiverType: string): any {
+    if (!receiverType) return undefined
+    const cleaned = String(receiverType).replace(/^&(?:mut )?/, '')
+    const simple = cleaned.split('::').pop() || cleaned
+    return this.typeScopes.get(cleaned) || this.typeScopes.get(simple) || this.resolveRustTypeScopeByName(simple)
+  }
+
+  /**
+   * 在类型作用域及 trait impl 映射中查找方法闭包
+   * @param typeScope - 类型类作用域
+   * @param methodName - 方法名
+   * @param receiverType - receiver 类型路径
+   * @returns {any} 方法闭包
+   */
+  private findRustMethodFclos(typeScope: any, methodName: string, receiverType: string): any {
+    const direct = typeScope?.value?.[methodName]
+    if (direct?.vtype === 'fclos') return direct
+    const simple =
+      String(receiverType || '')
+        .split('::')
+        .pop() || receiverType
+    for (const [typeName, traitMap] of this.traitImpls.entries()) {
+      if (typeName !== receiverType && typeName.split('::').pop() !== simple) continue
+      for (const methods of traitMap.values()) {
+        const method = methods.get(methodName)
+        if (method?.vtype === 'fclos') return method
+      }
+    }
+    return undefined
+  }
+
+  /**
+   * 解析 Rust 成员访问：类型关联函数、impl/trait 方法与 default 方法
+   * @param scope - 当前作用域
+   * @param node - MemberAccess 节点
+   * @param state - 分析状态
+   * @returns {any} 成员值
+   */
+  processMemberAccess(scope: any, node: any, state: any): any {
+    const property = node?.property
+    if (node && !node.computed && property?.type === 'Identifier' && property.name) {
+      const sourcefile = node?.loc?.sourcefile
+      const methodName = property.name
+      if (node.object?.type === 'Identifier') {
+        const typeScope = this.resolveRustTypeScopeByName(node.object.name, sourcefile)
+        const associated = typeScope?.value?.[methodName]
+        if (associated?.vtype === 'fclos') return associated
+      }
+      if (node.object?.type === 'ThisExpression' && this.thisFClos?.value?.[methodName]?.vtype === 'fclos') {
+        return this.thisFClos.value[methodName]
+      }
+      const receiverType = this.inferRustExpressionType(scope, node.object, sourcefile, state)
+      if (receiverType) {
+        const typeScope = this.resolveRustTypeScopeForReceiver(receiverType)
+        const method = this.findRustMethodFclos(typeScope, methodName, receiverType)
+        if (method) return method
+      }
+    }
+    return super.processMemberAccess(scope, node, state)
+  }
+
+  /**
    * 识别并解析 Rust 路径根标识符，普通标识符走基类实现
    * @param scope - 当前作用域
    * @param node - Identifier 节点
