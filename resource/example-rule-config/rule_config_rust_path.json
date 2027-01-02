@@ -531,6 +531,150 @@
           ],
           "attribute": "RustPathTraversal",
           "fsig": "tokio.fs.OpenOptions.open"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustPathTraversal",
+          "fsig": "fs_err.OpenOptions.open"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustPathTraversal",
+          "fsig": "fs_err.create_dir"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustPathTraversal",
+          "fsig": "fs_err.create_dir_all"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustPathTraversal",
+          "fsig": "fs_err.remove_file"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustPathTraversal",
+          "fsig": "fs_err.remove_dir"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustPathTraversal",
+          "fsig": "fs_err.remove_dir_all"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustPathTraversal",
+          "fsig": "fs_err.read"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustPathTraversal",
+          "fsig": "fs_err.read_to_string"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustPathTraversal",
+          "fsig": "fs_err.write"
+        },
+        {
+          "args": [
+            "0",
+            "1"
+          ],
+          "attribute": "RustPathTraversal",
+          "fsig": "fs_err.copy"
+        },
+        {
+          "args": [
+            "0",
+            "1"
+          ],
+          "attribute": "RustPathTraversal",
+          "fsig": "fs_err.rename"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustPathTraversal",
+          "fsig": "fs_err.read_dir"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustPathTraversal",
+          "fsig": "fs_err.set_permissions"
+        },
+        {
+          "args": [
+            "0",
+            "1"
+          ],
+          "attribute": "RustPathTraversal",
+          "fsig": "fs_err.hard_link"
+        },
+        {
+          "args": [
+            "0",
+            "1"
+          ],
+          "attribute": "RustPathTraversal",
+          "fsig": "fs_err.symlink"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustPathTraversal",
+          "fsig": "fs_err.read_link"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustPathTraversal",
+          "fsig": "fs_err.metadata"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustPathTraversal",
+          "fsig": "fs_err.File.open"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustPathTraversal",
+          "fsig": "fs_err.File.create"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustPathTraversal",
+          "fsig": "fs_err.File.create_new"
         }
       ]
     },
