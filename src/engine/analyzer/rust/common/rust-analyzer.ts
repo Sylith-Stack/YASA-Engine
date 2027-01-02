@@ -879,6 +879,17 @@ class RustAnalyzer extends Analyzer {
     if (nodeType === 'PointerType' || nodeType === 'ReferenceType') {
       return this.extractRustTypePath(typeNode.element, sourcefile)
     }
+    if (nodeType === 'DynamicType') {
+      const bounds = typeNode._meta?.bounds
+      if (typeof bounds === 'string') {
+        const firstBound = bounds
+          .split('+')
+          .map((item) => item.trim().replace(/^\?/, ''))
+          .find((item) => item && !item.includes('Sized'))
+        if (firstBound) return this.resolveRustImportPath(undefined, firstBound, sourcefile)
+      }
+      return ''
+    }
     const rawPath = String(typeNode._meta?.rustPath || typeNode.id?.name || '')
     if (!rawPath) return ''
     const parts = rawPath.split('::').filter(Boolean)
@@ -1114,7 +1125,30 @@ class RustAnalyzer extends Analyzer {
   }
 
   /**
-   * 为 Rust 函数闭包记录返回类型元信息
+   * 提取函数泛型参数的 trait 约束映射
+   * @param node - FunctionDefinition 节点
+   * @param sourcefile - 源码文件路径
+   * @returns {Map<string, string>} 类型参数名到约束 trait 路径映射
+   */
+  private extractRustGenericBounds(node: any, sourcefile?: string): Map<string, string> {
+    const result = new Map<string, string>()
+    const meta = node?._meta || {}
+    const typeParams = meta.generics?.typeParams || meta.typeParams
+    if (!Array.isArray(typeParams)) return result
+    for (const param of typeParams) {
+      const name = String(param?.name || '')
+      const bounds = param?.bounds
+      if (!name || !Array.isArray(bounds)) continue
+      const firstBound = bounds
+        .map((bound: any) => (typeof bound === 'string' ? bound.trim() : ''))
+        .find((bound: string) => bound && !bound.includes('Sized'))
+      if (firstBound) result.set(name, this.resolveRustImportPath(undefined, firstBound, sourcefile))
+    }
+    return result
+  }
+
+  /**
+   * 为 Rust 函数闭包记录返回类型与泛型约束元信息
    * @param fclos - 函数闭包
    * @param node - FunctionDefinition 节点
    * @param scope - 声明作用域
@@ -1123,12 +1157,41 @@ class RustAnalyzer extends Analyzer {
    */
   postProcessFunctionDefinition(fclos: any, node: any, scope: any, state: any): void {
     super.postProcessFunctionDefinition(fclos, node, scope, state)
-    const returnType = this.extractRustTypePath(node?.returnType, node?.loc?.sourcefile)
-    if (!returnType) return
-    if (fclos && fclos.vtype === 'fclos') fclos.rustReturnType = returnType
+    const sourcefile = node?.loc?.sourcefile
+    const returnType = this.extractRustTypePath(node?.returnType, sourcefile)
+    const genericBounds = this.extractRustGenericBounds(node, sourcefile)
     const functionName = node?.id?.name
     const stored = functionName ? scope?.value?.[functionName] : undefined
-    if (stored && stored.vtype === 'fclos') stored.rustReturnType = returnType
+    if (returnType) {
+      if (fclos && fclos.vtype === 'fclos') fclos.rustReturnType = returnType
+      if (stored && stored.vtype === 'fclos') stored.rustReturnType = returnType
+    }
+    if (genericBounds.size > 0) {
+      if (fclos && fclos.vtype === 'fclos') fclos.rustTypeParamBounds = genericBounds
+      if (stored && stored.vtype === 'fclos') stored.rustTypeParamBounds = genericBounds
+    }
+  }
+
+  /**
+   * 根据当前调用栈函数泛型约束解析类型参数对应的 trait 路径
+   * @param receiverType - receiver 类型路径
+   * @param state - 分析状态
+   * @returns {string} 约束类型路径
+   */
+  private resolveRustGenericBoundType(receiverType: string, state: any): string {
+    const simple =
+      String(receiverType || '')
+        .split('::')
+        .pop() || receiverType
+    const stack = state?.callstack
+    if (!Array.isArray(stack)) return ''
+    for (let i = stack.length - 1; i >= 0; i--) {
+      const bounds = stack[i]?.rustTypeParamBounds
+      if (!bounds) continue
+      const found = typeof bounds.get === 'function' ? bounds.get(simple) : bounds[simple]
+      if (typeof found === 'string' && found) return found
+    }
+    return ''
   }
 
   /**
@@ -1168,21 +1231,20 @@ class RustAnalyzer extends Analyzer {
    * @param receiverType - receiver 类型路径
    * @returns {any} 方法闭包
    */
-  private findRustMethodFclos(typeScope: any, methodName: string, receiverType: string): any {
+  private findRustMethodFclos(typeScope: any, methodName: string): any {
     const direct = typeScope?.value?.[methodName]
-    if (direct?.vtype === 'fclos') return direct
-    const simple =
-      String(receiverType || '')
-        .split('::')
-        .pop() || receiverType
-    for (const [typeName, traitMap] of this.traitImpls.entries()) {
-      if (typeName !== receiverType && typeName.split('::').pop() !== simple) continue
+    const directFdef = direct?.ast?.fdef || direct?.ast?.node
+    if (direct?.vtype === 'fclos' && directFdef?._meta?.isTraitDecl !== true) return direct
+    let matched: any
+    for (const traitMap of this.traitImpls.values()) {
       for (const methods of traitMap.values()) {
         const method = methods.get(methodName)
-        if (method?.vtype === 'fclos') return method
+        if (!method || method.vtype !== 'fclos') continue
+        if (matched && matched !== method) return undefined
+        matched = method
       }
     }
-    return undefined
+    return matched
   }
 
   /**
@@ -1238,8 +1300,10 @@ class RustAnalyzer extends Analyzer {
       }
       const receiverType = this.inferRustExpressionType(scope, node.object, sourcefile, state)
       if (receiverType) {
-        const typeScope = this.resolveRustTypeScopeForReceiver(receiverType)
-        const method = this.findRustMethodFclos(typeScope, methodName, receiverType)
+        const boundType = this.resolveRustGenericBoundType(receiverType, state)
+        const resolvedType = boundType || receiverType
+        const typeScope = this.resolveRustTypeScopeForReceiver(resolvedType)
+        const method = this.findRustMethodFclos(typeScope, methodName)
         if (method) return method
       }
     }
