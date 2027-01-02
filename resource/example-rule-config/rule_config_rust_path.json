@@ -1,0 +1,525 @@
+[
+  {
+    "checkerIds": [
+      "taint_flow_rust_input"
+    ],
+    "sources": {
+      "FuncCallReturnValueTaintSource": [
+        {
+          "fsig": "std.env.args",
+          "values": [
+            "0"
+          ],
+          "scopeFile": "all",
+          "scopeFunc": "all"
+        },
+        {
+          "fsig": "std.env.args_os",
+          "values": [
+            "0"
+          ],
+          "scopeFile": "all",
+          "scopeFunc": "all"
+        },
+        {
+          "fsig": "std.env.var",
+          "values": [
+            "0"
+          ],
+          "scopeFile": "all",
+          "scopeFunc": "all"
+        },
+        {
+          "fsig": "std.env.var_os",
+          "values": [
+            "0"
+          ],
+          "scopeFile": "all",
+          "scopeFunc": "all"
+        },
+        {
+          "fsig": "std.env.vars",
+          "values": [
+            "0"
+          ],
+          "scopeFile": "all",
+          "scopeFunc": "all"
+        }
+      ]
+    },
+    "sinks": {
+      "FuncCallTaintSink": [
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustCommandInjection",
+          "fsig": "std.process.Command.new"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustCommandInjection",
+          "fsig": "std.process.Command.arg"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustCommandInjection",
+          "fsig": "std.process.Command.args"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustCommandInjection",
+          "fsig": "tokio.process.Command.new"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustCommandInjection",
+          "fsig": "tokio.process.Command.arg"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustCommandInjection",
+          "fsig": "tokio.process.Command.args"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustCommandInjection",
+          "fsig": "libc.system"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustCommandInjection",
+          "fsig": "libc.popen"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustCommandInjection",
+          "fsig": "libc.execve"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustCommandInjection",
+          "fsig": "libc.execvp"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustCommandInjection",
+          "fsig": "libc.execl"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustCommandInjection",
+          "fsig": "libc.execlp"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustSqlInjection",
+          "fsig": "sqlx.query"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustSqlInjection",
+          "fsig": "sqlx.query_as"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustSqlInjection",
+          "fsig": "sqlx.query_scalar"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustSqlInjection",
+          "fsig": "sqlx.query_unchecked"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustSqlInjection",
+          "fsig": "diesel.sql_query"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustSqlInjection",
+          "fsig": "execute",
+          "calleeType": "rusqlite::Connection"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustSqlInjection",
+          "fsig": "query_row",
+          "calleeType": "rusqlite::Connection"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustSqlInjection",
+          "fsig": "query_map",
+          "calleeType": "rusqlite::Connection"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustSqlInjection",
+          "fsig": "prepare",
+          "calleeType": "rusqlite::Connection"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustSqlInjection",
+          "fsig": "query",
+          "calleeType": "tokio_postgres::Client"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustSqlInjection",
+          "fsig": "query_one",
+          "calleeType": "tokio_postgres::Client"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustSqlInjection",
+          "fsig": "query_opt",
+          "calleeType": "tokio_postgres::Client"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustSqlInjection",
+          "fsig": "execute",
+          "calleeType": "tokio_postgres::Client"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustSSRF",
+          "fsig": "reqwest.get"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustSSRF",
+          "fsig": "reqwest.post"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustSSRF",
+          "fsig": "reqwest.put"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustSSRF",
+          "fsig": "reqwest.delete"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustSSRF",
+          "fsig": "reqwest.patch"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustSSRF",
+          "fsig": "reqwest.head"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustSSRF",
+          "fsig": "reqwest.blocking.get"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustSSRF",
+          "fsig": "reqwest.blocking.post"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustSSRF",
+          "fsig": "reqwest.blocking.put"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustSSRF",
+          "fsig": "reqwest.blocking.delete"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustSSRF",
+          "fsig": "reqwest.blocking.patch"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustSSRF",
+          "fsig": "reqwest.blocking.head"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustSSRF",
+          "fsig": "ureq.get"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustSSRF",
+          "fsig": "ureq.post"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustSSRF",
+          "fsig": "ureq.put"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustSSRF",
+          "fsig": "ureq.delete"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustSSRF",
+          "fsig": "ureq.patch"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustSSRF",
+          "fsig": "ureq.head"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustSSRF",
+          "fsig": "get",
+          "calleeType": "reqwest::Client"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustSSRF",
+          "fsig": "post",
+          "calleeType": "reqwest::Client"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustSSRF",
+          "fsig": "put",
+          "calleeType": "reqwest::Client"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustSSRF",
+          "fsig": "delete",
+          "calleeType": "reqwest::Client"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustSSRF",
+          "fsig": "patch",
+          "calleeType": "reqwest::Client"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustSSRF",
+          "fsig": "head",
+          "calleeType": "reqwest::Client"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustDeserialization",
+          "fsig": "bincode.deserialize"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustDeserialization",
+          "fsig": "bincode.deserialize_from"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustDeserialization",
+          "fsig": "rmp_serde.from_slice"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustDeserialization",
+          "fsig": "rmp_serde.from_read"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustPathTraversal",
+          "fsig": "std.fs.read"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustPathTraversal",
+          "fsig": "std.fs.read_to_string"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustPathTraversal",
+          "fsig": "std.fs.write"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustPathTraversal",
+          "fsig": "std.fs.remove_file"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustPathTraversal",
+          "fsig": "std.fs.remove_dir_all"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustPathTraversal",
+          "fsig": "std.fs.copy"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustPathTraversal",
+          "fsig": "std.fs.rename"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustPathTraversal",
+          "fsig": "std.fs.File.open"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustPathTraversal",
+          "fsig": "std.fs.File.create"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustPathTraversal",
+          "fsig": "tokio.fs.read"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustPathTraversal",
+          "fsig": "tokio.fs.read_to_string"
+        },
+        {
+          "args": [
+            "0"
+          ],
+          "attribute": "RustPathTraversal",
+          "fsig": "tokio.fs.write"
+        }
+      ]
+    },
+    "sanitizers": {}
+  }
+]
