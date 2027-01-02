@@ -1225,19 +1225,22 @@ class RustAnalyzer extends Analyzer {
   }
 
   /**
-   * 在类型作用域及 trait impl 映射中查找方法闭包
-   * @param typeScope - 类型类作用域
+   * 在 traitImpls 中查找唯一实现方法，支持按 receiver trait 过滤同名方法
    * @param methodName - 方法名
    * @param receiverType - receiver 类型路径
    * @returns {any} 方法闭包
    */
-  private findRustMethodFclos(typeScope: any, methodName: string): any {
-    const direct = typeScope?.value?.[methodName]
-    const directFdef = direct?.ast?.fdef || direct?.ast?.node
-    if (direct?.vtype === 'fclos' && directFdef?._meta?.isTraitDecl !== true) return direct
+  private findRustTraitImplMethod(methodName: string, receiverType: string): any {
+    const simple =
+      String(receiverType || '')
+        .split('::')
+        .pop() || receiverType
+    const traitReceiver = this.traitScopes.has(receiverType) || this.traitScopes.has(simple)
     let matched: any
     for (const traitMap of this.traitImpls.values()) {
-      for (const methods of traitMap.values()) {
+      for (const [traitPath, methods] of traitMap.entries()) {
+        const traitSimple = traitPath.split('::').pop() || traitPath
+        if (traitReceiver && traitPath !== receiverType && traitSimple !== simple) continue
         const method = methods.get(methodName)
         if (!method || method.vtype !== 'fclos') continue
         if (matched && matched !== method) return undefined
@@ -1245,6 +1248,20 @@ class RustAnalyzer extends Analyzer {
       }
     }
     return matched
+  }
+
+  /**
+   * 在类型作用域及 trait impl 映射中查找方法闭包
+   * @param typeScope - 类型类作用域
+   * @param methodName - 方法名
+   * @param receiverType - receiver 类型路径
+   * @returns {any} 方法闭包
+   */
+  private findRustMethodFclos(typeScope: any, methodName: string, receiverType: string): any {
+    const direct = typeScope?.value?.[methodName]
+    const directFdef = direct?.ast?.fdef || direct?.ast?.node
+    if (direct?.vtype === 'fclos' && directFdef?._meta?.isTraitDecl !== true) return direct
+    return this.findRustTraitImplMethod(methodName, receiverType)
   }
 
   /**
@@ -1303,7 +1320,7 @@ class RustAnalyzer extends Analyzer {
         const boundType = this.resolveRustGenericBoundType(receiverType, state)
         const resolvedType = boundType || receiverType
         const typeScope = this.resolveRustTypeScopeForReceiver(resolvedType)
-        const method = this.findRustMethodFclos(typeScope, methodName)
+        const method = this.findRustMethodFclos(typeScope, methodName, resolvedType)
         if (method) return method
       }
     }
